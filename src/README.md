@@ -1,4 +1,4 @@
-# Cotizador de camisas estampadas en DTF
+# BRODYS Personalizados · Cotizador DTF
 
 Aplicación Next.js (App Router) para cotizar camisas estampadas. Los datos del catálogo, el negocio y los parámetros se guardan en `localStorage` del navegador.
 

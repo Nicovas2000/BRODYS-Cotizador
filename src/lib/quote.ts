@@ -38,10 +38,10 @@ export const DEFAULT_SETTINGS: QuoteSettings = {
   dtfWastePercent: 10,
   dtfProfitPercent: 50,
   shirtProfitPercent: 50,
-  businessName: "Norte Estudio",
-  slogan: "Prendas que hablan por ti.",
+  businessName: "BRODYS Personalizados",
+  slogan: "Diseños únicos, hechos para ti.",
   whatsapp: "573000000000",
-  email: "hola@norteestudio.co",
+  email: "",
   city: "Bogotá, Colombia",
   sheetsWebhook: "",
 };

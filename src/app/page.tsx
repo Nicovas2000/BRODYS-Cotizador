@@ -16,7 +16,12 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import Image from "next/image";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import brodysMascots from "@/assets/logo.png";
+import brodysMark from "@/assets/favicon.png";
+import brodysPattern from "@/assets/patron.png";
+import brodysWordmark from "@/assets/logo2.png";
 import {
   calculateQuote,
   DEFAULT_SETTINGS,
@@ -64,7 +69,24 @@ export default function Home() {
           settings?: Partial<QuoteSettings>;
           shirts?: ShirtReference[];
         };
-        if (parsed.settings) setSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
+        if (parsed.settings) {
+          setSettings({
+            ...DEFAULT_SETTINGS,
+            ...parsed.settings,
+            businessName:
+              parsed.settings.businessName === "Norte Estudio"
+                ? DEFAULT_SETTINGS.businessName
+                : parsed.settings.businessName ?? DEFAULT_SETTINGS.businessName,
+            slogan:
+              parsed.settings.slogan === "Prendas que hablan por ti."
+                ? DEFAULT_SETTINGS.slogan
+                : parsed.settings.slogan ?? DEFAULT_SETTINGS.slogan,
+            email:
+              parsed.settings.email === "hola@norteestudio.co"
+                ? DEFAULT_SETTINGS.email
+                : parsed.settings.email ?? DEFAULT_SETTINGS.email,
+          });
+        }
         if (Array.isArray(parsed.shirts)) setShirts(parsed.shirts);
       }
     } catch {
@@ -201,11 +223,11 @@ export default function Home() {
     <main className="min-h-screen bg-paper text-ink">
       <header className="site-header no-print">
         <div className="header-inner">
-          <a className="brand-lockup" href="#" onClick={() => setView("quote")} aria-label="Ir al cotizador">
-            <span className="brand-icon"><Shirt size={19} strokeWidth={1.8} /></span>
+          <a className="brand-lockup" href="#" onClick={() => setView("quote")} aria-label="Ir al cotizador BRODYS">
+            <Image className="brand-icon" src={brodysMark} alt="" width={40} height={40} priority />
             <span className="brand-copy">
               <span className="brand-name">{settings.businessName}</span>
-              <span className="brand-caption">COTIZADOR DTF</span>
+              <span className="brand-caption">PERSONALIZADOS · COTIZADOR DTF</span>
             </span>
           </a>
           <nav className="top-nav" aria-label="Navegación principal">
@@ -233,15 +255,20 @@ export default function Home() {
       {view === "quote" ? (
         <section className="page-shell">
           <div className="hero no-print">
+            <Image src={brodysPattern} alt="" fill priority sizes="100vw" className="hero-pattern" />
             <div className="hero-copy">
               <div className="eyebrow"><Sparkles size={14} /> PERSONALIZA. COTIZA. ESTRENA.</div>
-              <h1>Tu idea, <span>hecha prenda.</span></h1>
-              <p>{settings.slogan} Camisas estampadas en DTF, creadas a tu medida.</p>
+              <h1>Tu idea, <span>con sello BRODYS.</span></h1>
+              <p>{settings.slogan} Camisas estampadas en DTF, hechas a tu manera.</p>
             </div>
-            <div className="hero-stamp" aria-hidden="true">
-              <span className="stamp-top">HECHO PARA TI</span>
-              <span className="stamp-symbol">N.</span>
-              <span className="stamp-bottom">DTF · COLOMBIA</span>
+            <div className="hero-art">
+              <Image
+                src={brodysMascots}
+                alt="Personajes de BRODYS Personalizados"
+                priority
+                sizes="(max-width: 760px) 150px, 250px"
+              />
+              <span className="hero-art-tag"><Sparkles size={12} /> HECHO PARA TI</span>
             </div>
           </div>
 
@@ -369,14 +396,17 @@ export default function Home() {
           </section>
           <footer className="site-footer no-print">
             <span>© {new Date().getFullYear()} {settings.businessName}</span>
-            <span>{settings.whatsapp} <i /> {settings.email} <i /> {settings.city}</span>
+            <span>{settings.whatsapp}{settings.email && <> <i /> {settings.email}</>} <i /> {settings.city}</span>
           </footer>
 
           {quote && selectedShirt && (
             <article className="print-document">
               <div className="print-brand">
-                <div><strong>{settings.businessName}</strong><span>{settings.slogan}</span></div>
-                <div className="print-contact">{settings.whatsapp}<br />{settings.email}<br />{settings.city}</div>
+                <div className="print-brand-lockup">
+                  <Image src={brodysWordmark} alt="BRODYS Personalizados" width={72} height={72} />
+                  <div><strong>{settings.businessName}</strong><span>{settings.slogan}</span></div>
+                </div>
+                <div className="print-contact">{settings.whatsapp}{settings.email && <><br />{settings.email}</>}<br />{settings.city}</div>
               </div>
               <div className="print-title"><span>COTIZACIÓN DE CAMISAS ESTAMPADAS</span><small>{quoteDate}</small></div>
               <p className="print-customer"><strong>Cliente:</strong> {customerName || "—"} &nbsp;&nbsp; <strong>Teléfono:</strong> {customerPhone || "—"}</p>
