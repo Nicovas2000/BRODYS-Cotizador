@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 
 export const ADMIN_SESSION_COOKIE = "brodys_admin_session";
 export const ADMIN_SESSION_MAX_AGE = 60 * 60 * 8;
+export const ADMIN_PASSWORD_MIN_LENGTH = 8;
 
 export type AdminAuthConfig = {
   password: string;
@@ -12,7 +13,12 @@ export function getAdminAuthConfig(): AdminAuthConfig | null {
   const password = process.env.ADMIN_PASSWORD;
   const sessionSecret = process.env.ADMIN_SESSION_SECRET;
 
-  if (!password || password.length < 12 || !sessionSecret || sessionSecret.length < 32) {
+  if (
+    !password ||
+    password.length < ADMIN_PASSWORD_MIN_LENGTH ||
+    !sessionSecret ||
+    sessionSecret.length < 32
+  ) {
     return null;
   }
 

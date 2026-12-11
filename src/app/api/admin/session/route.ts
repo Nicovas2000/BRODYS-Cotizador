@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   ADMIN_SESSION_COOKIE,
   ADMIN_SESSION_MAX_AGE,
+  ADMIN_PASSWORD_MIN_LENGTH,
   createAdminSessionToken,
   getAdminAuthConfig,
   isAdminPasswordValid,
@@ -9,7 +10,7 @@ import {
 } from "@/lib/admin-auth";
 
 const AUTH_CONFIGURATION_ERROR =
-  "Configura ADMIN_PASSWORD (mínimo 12 caracteres) y ADMIN_SESSION_SECRET (mínimo 32 caracteres).";
+  `Configura ADMIN_PASSWORD (mínimo ${ADMIN_PASSWORD_MIN_LENGTH} caracteres) y ADMIN_SESSION_SECRET (mínimo 32 caracteres).`;
 
 function configurationError() {
   return NextResponse.json({ error: AUTH_CONFIGURATION_ERROR }, { status: 503 });

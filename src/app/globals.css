@@ -36,7 +36,7 @@ button:disabled { cursor: not-allowed; opacity: .53; }
 .contact-dot { width: 7px; height: 7px; background: #3cad78; border-radius: 100%; box-shadow: 0 0 0 3px #e8f5ee; }
 
 .page-shell { width: min(1040px, calc(100% - 48px)); margin: 0 auto; padding: 43px 0 20px; }
-.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 230px; align-items: center; min-height: 250px; padding: 22px 40px; overflow: hidden; border: 1px solid rgba(21, 61, 41, .1); border-radius: 18px; background-color: var(--secondary); }
+.hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 230px; align-items: center; min-height: 250px; padding: 22px 40px; overflow: hidden; border: 1px solid rgba(21, 61, 41, .1); border-radius: 18px; background-color: var(--secondary); margin-bottom: 15px; }
 .hero-pattern { z-index: 0; object-fit: cover; opacity: .1; mix-blend-mode: multiply; pointer-events: none; }
 .hero-copy { position: relative; z-index: 1; }
 .eyebrow { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: 10px; font-weight: 700; letter-spacing: 1.6px; }
