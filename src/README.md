@@ -2,6 +2,8 @@
 
 Aplicación Next.js (App Router) para cotizar camisas estampadas. El catálogo, los precios y los datos del negocio se comparten mediante Supabase.
 
+El precio unitario cotizado se redondea hacia arriba al siguiente múltiplo de $100 antes de calcular el total por cantidad.
+
 ## Probar en local
 
 1. Instala Node.js 20 o superior.

@@ -326,8 +326,10 @@ export default function Home() {
       `Estampado DTF: ${width} x ${height} cm`,
       `Cantidad: ${quantity} camisa${quantity === 1 ? "" : "s"}`,
       "",
-      `Camisa: ${formatCop(quote.shirtPrice)}`,
-      `Estampado DTF: ${formatCop(quote.dtfPrice)}`,
+      `Subtotal unitario antes del redondeo: ${formatCop(quote.subtotal)}`,
+      ...(quote.roundingAdjustment > 0
+        ? [`Ajuste por redondeo: ${formatCop(quote.roundingAdjustment)}`]
+        : []),
       `Precio unitario: ${formatCop(quote.unitPrice)}`,
       `Total de la cotización: ${formatCop(quote.total)}`,
     ].join("\n");

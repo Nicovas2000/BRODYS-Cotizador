@@ -30,6 +30,8 @@ export type QuoteTotals = {
   dtfCost: number;
   dtfPrice: number;
   shirtPrice: number;
+  subtotal: number;
+  roundingAdjustment: number;
   unitPrice: number;
   total: number;
 };
@@ -64,12 +66,16 @@ export function calculateQuote(input: QuoteInput, settings: QuoteSettings): Quot
     (1 + settings.dtfWastePercent / 100);
   const dtfPrice = dtfCost * (1 + settings.dtfProfitPercent / 100);
   const shirtPrice = input.shirt.cost * (1 + settings.shirtProfitPercent / 100);
-  const unitPrice = shirtPrice + dtfPrice;
+  const subtotal = shirtPrice + dtfPrice;
+  const displayedSubtotal = Math.round(subtotal);
+  const unitPrice = Math.ceil(displayedSubtotal / 100) * 100;
 
   return {
     dtfCost,
     dtfPrice,
     shirtPrice,
+    subtotal,
+    roundingAdjustment: unitPrice - displayedSubtotal,
     unitPrice,
     total: unitPrice * input.quantity,
   };
