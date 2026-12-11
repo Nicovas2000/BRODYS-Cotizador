@@ -1,29 +1,33 @@
 # BRODYS Personalizados · Cotizador DTF
 
-Aplicación Next.js (App Router) para cotizar camisas estampadas. Los datos del catálogo, el negocio y los parámetros se guardan en `localStorage` del navegador.
+Aplicación Next.js (App Router) para cotizar camisas estampadas. El catálogo, los precios y los datos del negocio se comparten mediante Supabase.
 
 ## Probar en local
 
 1. Instala Node.js 20 o superior.
 2. Desde la carpeta del proyecto instala dependencias: `npm install`.
-3. Crea `src/.env.local` con una contraseña privada para el administrador y una clave de sesión:
+3. En Supabase, crea un proyecto y ejecuta el contenido de [`supabase/schema.sql`](./supabase/schema.sql) desde **SQL Editor**.
+4. Copia `.env.example` a `.env.local` y completa:
 
    ```env
    ADMIN_PASSWORD=una-frase-privada-de-al-menos-12-caracteres
    ADMIN_SESSION_SECRET=pega-aqui-un-secreto-aleatorio-de-al-menos-32-caracteres
+   SUPABASE_URL=https://tu-proyecto.supabase.co
+   SUPABASE_SERVICE_ROLE_KEY=tu-clave-secreta-de-servidor
    ```
 
-   Puedes generar la clave de sesión con `openssl rand -base64 32`. No subas `.env.local` al repositorio.
-4. Inicia el servidor: `npm run dev`.
-5. Abre [http://localhost:3000](http://localhost:3000).
+   Obtén la URL y la clave de servidor desde la configuración de API de Supabase. Genera la clave de sesión con `openssl rand -hex 32`. No uses prefijos `NEXT_PUBLIC_` para secretos ni subas `.env.local` al repositorio.
+5. Inicia el servidor: `npm run dev`.
+6. Abre [http://localhost:3000](http://localhost:3000).
 
-El panel de administración está en la pestaña **Administración** y requiere la contraseña configurada en `ADMIN_PASSWORD`.
+El panel de administración está en la pestaña **Administración**. Cuando el proyecto Supabase aún no tiene configuración compartida, el panel permite importar una vez los valores antiguos guardados en este navegador. Después, usa **Guardar cambios para todos** para publicar cambios del catálogo, precios y negocio.
 
 ## Desplegar en Vercel
 
 1. Sube este proyecto a un repositorio Git.
 2. En Vercel, importa el repositorio y conserva la configuración detectada de Next.js.
-3. En **Settings → Environment Variables**, agrega `ADMIN_PASSWORD` y `ADMIN_SESSION_SECRET` con valores privados; la contraseña requiere al menos 8 caracteres (se recomiendan 12 o más) y la clave aleatoria al menos 32.
-4. Pulsa **Deploy** para aplicar las variables.
+3. En **Settings → Environment Variables**, agrega como **Secret** y para **Production**: `ADMIN_PASSWORD`, `ADMIN_SESSION_SECRET`, `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY`. La contraseña requiere al menos 8 caracteres (se recomiendan 12 o más); las claves de sesión y Supabase deben ser privadas.
+4. Ejecuta el SQL de [`supabase/schema.sql`](./supabase/schema.sql) en tu proyecto Supabase si aún no lo hiciste.
+5. Despliega de nuevo para aplicar las variables.
 
-La contraseña esperada se conserva solo en el servidor y no se incluye en el JavaScript del navegador; al iniciar sesión, se transmite por HTTPS al endpoint de autenticación. El panel usa una cookie de sesión `HttpOnly` con vencimiento. La configuración de precios y catálogo aún se guarda en `localStorage` del navegador, por lo que no se sincroniza entre dispositivos. El webhook opcional de Apps Script se invoca desde el navegador del cliente al solicitar la cotización.
+La contraseña y la clave `SUPABASE_SERVICE_ROLE_KEY` solo se usan en el servidor; nunca las expongas al cliente ni las nombres con prefijo `NEXT_PUBLIC_`. El panel usa una cookie `HttpOnly` con vencimiento. Los visitantes cargan la configuración compartida al abrir el cotizador; si ya tenían la página abierta durante un cambio, deben actualizarla. El webhook opcional de Apps Script se invoca desde el navegador del cliente al solicitar la cotización.

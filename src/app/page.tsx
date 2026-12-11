@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import brodysMascots from "@/assets/logo.png";
 import brodysMark from "@/assets/favicon.png";
 import brodysPattern from "@/assets/patron.png";
@@ -35,6 +35,52 @@ type View = "quote" | "admin";
 type Notice = { tone: "success" | "error"; message: string } | null;
 const STORAGE_KEY = "norte-estudio-dtf-v1";
 
+type LegacyConfiguration = {
+  settings: QuoteSettings;
+  shirts: ShirtReference[];
+};
+
+function readLegacyConfiguration(): LegacyConfiguration | null {
+  const saved = window.localStorage.getItem(STORAGE_KEY);
+  if (!saved) return null;
+
+  const parsed = JSON.parse(saved) as {
+    settings?: Partial<QuoteSettings>;
+    shirts?: ShirtReference[];
+  };
+  if (!parsed.settings && !Array.isArray(parsed.shirts)) return null;
+
+  const oldSettings = parsed.settings ?? {};
+  return {
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...oldSettings,
+      businessName:
+        oldSettings.businessName === "Norte Estudio"
+          ? DEFAULT_SETTINGS.businessName
+          : oldSettings.businessName ?? DEFAULT_SETTINGS.businessName,
+      slogan:
+        oldSettings.slogan === "Prendas que hablan por ti."
+          ? DEFAULT_SETTINGS.slogan
+          : oldSettings.slogan ?? DEFAULT_SETTINGS.slogan,
+      email:
+        oldSettings.email === "hola@norteestudio.co"
+          ? DEFAULT_SETTINGS.email
+          : oldSettings.email ?? DEFAULT_SETTINGS.email,
+      whatsapp:
+        oldSettings.whatsapp === "573000000000"
+          ? DEFAULT_SETTINGS.whatsapp
+          : oldSettings.whatsapp ?? DEFAULT_SETTINGS.whatsapp,
+      city:
+        oldSettings.city === "Bogotá, Colombia"
+          ? DEFAULT_SETTINGS.city
+          : oldSettings.city ?? DEFAULT_SETTINGS.city,
+      mapsUrl: oldSettings.mapsUrl ?? DEFAULT_SETTINGS.mapsUrl,
+    },
+    shirts: Array.isArray(parsed.shirts) ? parsed.shirts : DEFAULT_SHIRTS,
+  };
+}
+
 function nonNegativeNumber(value: string): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
@@ -45,6 +91,13 @@ export default function Home() {
   const [settings, setSettings] = useState<QuoteSettings>(DEFAULT_SETTINGS);
   const [shirts, setShirts] = useState<ShirtReference[]>(DEFAULT_SHIRTS);
   const [ready, setReady] = useState(false);
+  const [configLoaded, setConfigLoaded] = useState(false);
+  const [configInitialized, setConfigInitialized] = useState(false);
+  const [configLoadError, setConfigLoadError] = useState("");
+  const [legacyConfiguration, setLegacyConfiguration] = useState<LegacyConfiguration | null>(null);
+  const [configDirty, setConfigDirty] = useState(false);
+  const [savingConfiguration, setSavingConfiguration] = useState(false);
+  const [configLoadAttempt, setConfigLoadAttempt] = useState(0);
   const [authenticated, setAuthenticated] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [password, setPassword] = useState("");
@@ -60,51 +113,62 @@ export default function Home() {
   const [newShirtName, setNewShirtName] = useState("");
   const [newShirtCost, setNewShirtCost] = useState(0);
   const [quoteDate, setQuoteDate] = useState("");
+  const configRevision = useRef(0);
 
   useEffect(() => {
     setQuoteDate(new Date().toLocaleDateString("es-CO"));
-    try {
-      const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved) as {
-          settings?: Partial<QuoteSettings>;
+    let active = true;
+    setReady(false);
+    setConfigLoaded(false);
+    setConfigLoadError("");
+
+    async function loadConfiguration() {
+      try {
+        const response = await fetch("/api/config", { cache: "no-store" });
+        const payload = (await response.json()) as {
+          settings?: QuoteSettings;
           shirts?: ShirtReference[];
+          initialized?: boolean;
+          error?: string;
         };
-        if (parsed.settings) {
-          setSettings({
-            ...DEFAULT_SETTINGS,
-            ...parsed.settings,
-            businessName:
-              parsed.settings.businessName === "Norte Estudio"
-                ? DEFAULT_SETTINGS.businessName
-                : parsed.settings.businessName ?? DEFAULT_SETTINGS.businessName,
-            slogan:
-              parsed.settings.slogan === "Prendas que hablan por ti."
-                ? DEFAULT_SETTINGS.slogan
-                : parsed.settings.slogan ?? DEFAULT_SETTINGS.slogan,
-            email:
-              parsed.settings.email === "hola@norteestudio.co"
-                ? DEFAULT_SETTINGS.email
-                : parsed.settings.email ?? DEFAULT_SETTINGS.email,
-            whatsapp:
-              parsed.settings.whatsapp === "573000000000"
-                ? DEFAULT_SETTINGS.whatsapp
-                : parsed.settings.whatsapp ?? DEFAULT_SETTINGS.whatsapp,
-            city:
-              parsed.settings.city === "Bogotá, Colombia"
-                ? DEFAULT_SETTINGS.city
-                : parsed.settings.city ?? DEFAULT_SETTINGS.city,
-            mapsUrl: parsed.settings.mapsUrl ?? DEFAULT_SETTINGS.mapsUrl,
-          });
+        if (!response.ok) throw new Error(payload.error ?? "No fue posible cargar la configuración compartida.");
+        if (!payload.settings || !Array.isArray(payload.shirts) || typeof payload.initialized !== "boolean") {
+          throw new Error("El servidor devolvió una configuración incompleta.");
         }
-        if (Array.isArray(parsed.shirts)) setShirts(parsed.shirts);
+        if (!active) return;
+
+        setSettings(payload.settings);
+        setShirts(payload.shirts);
+        setConfigInitialized(payload.initialized);
+        setConfigLoaded(true);
+        if (!payload.initialized) {
+          try {
+            setLegacyConfiguration(readLegacyConfiguration());
+          } catch {
+            setNotice({
+              tone: "error",
+              message: "No se pudo leer la configuración anterior guardada en este navegador.",
+            });
+          }
+        } else {
+          setLegacyConfiguration(null);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "No fue posible cargar la configuración.";
+        if (active) {
+          setConfigLoadError(message);
+          setNotice({ tone: "error", message });
+        }
+      } finally {
+        if (active) setReady(true);
       }
-    } catch {
-      setNotice({ tone: "error", message: "No fue posible leer la configuración guardada." });
-    } finally {
-      setReady(true);
     }
-  }, []);
+
+    void loadConfiguration();
+    return () => {
+      active = false;
+    };
+  }, [configLoadAttempt]);
 
   useEffect(() => {
     if (view !== "admin") return;
@@ -134,20 +198,11 @@ export default function Home() {
     };
   }, [view]);
 
-  useEffect(() => {
-    if (!ready) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, shirts }));
-    } catch {
-      setNotice({ tone: "error", message: "No fue posible guardar los cambios en este navegador." });
-    }
-  }, [ready, settings, shirts]);
-
   const activeShirts = useMemo(() => shirts.filter((shirt) => shirt.active), [shirts]);
   const selectedShirt = activeShirts.find((shirt) => shirt.id === shirtId) ?? activeShirts[0];
   const dimensionsValid = width > 0 && width <= 58 && height > 0;
   const quantityValid = Number.isInteger(quantity) && quantity >= 1;
-  const quote = selectedShirt && dimensionsValid && quantityValid
+  const quote = configLoaded && configInitialized && selectedShirt && dimensionsValid && quantityValid
     ? calculateQuote({ width, height, quantity, shirt: selectedShirt }, settings)
     : null;
 
@@ -156,18 +211,69 @@ export default function Home() {
   }, [selectedShirt, shirtId]);
 
   function updateSettings<K extends keyof QuoteSettings>(key: K, value: QuoteSettings[K]) {
+    markConfigurationDirty();
     setSettings((current) => ({ ...current, [key]: value }));
   }
 
   function updateShirt(id: string, updates: Partial<ShirtReference>) {
+    markConfigurationDirty();
     setShirts((current) =>
       current.map((shirt) => (shirt.id === id ? { ...shirt, ...updates } : shirt)),
     );
   }
 
+  function markConfigurationDirty() {
+    configRevision.current += 1;
+    setConfigDirty(true);
+  }
+
   function showNotice(nextNotice: Notice) {
     setNotice(nextNotice);
     if (nextNotice) window.setTimeout(() => setNotice(null), 5000);
+  }
+
+  async function saveSharedConfiguration(
+    nextSettings: QuoteSettings = settings,
+    nextShirts: ShirtReference[] = shirts,
+  ): Promise<boolean> {
+    if (!configLoaded) {
+      showNotice({ tone: "error", message: "No se puede guardar hasta cargar la configuración compartida." });
+      return false;
+    }
+
+    const savedRevision = configRevision.current;
+    setSavingConfiguration(true);
+    try {
+      const response = await fetch("/api/admin/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ settings: nextSettings, shirts: nextShirts }),
+      });
+      const payload = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "No fue posible guardar los cambios.");
+
+      setConfigInitialized(true);
+      setLegacyConfiguration(null);
+      if (configRevision.current === savedRevision) setConfigDirty(false);
+      showNotice({ tone: "success", message: "Configuración guardada para todos los clientes." });
+      return true;
+    } catch (error) {
+      showNotice({
+        tone: "error",
+        message: error instanceof Error ? error.message : "No fue posible guardar los cambios.",
+      });
+      return false;
+    } finally {
+      setSavingConfiguration(false);
+    }
+  }
+
+  function importLegacyConfiguration() {
+    if (!legacyConfiguration) return;
+    markConfigurationDirty();
+    setSettings(legacyConfiguration.settings);
+    setShirts(legacyConfiguration.shirts);
+    void saveSharedConfiguration(legacyConfiguration.settings, legacyConfiguration.shirts);
   }
 
   async function login(event: FormEvent<HTMLFormElement>) {
@@ -266,6 +372,7 @@ export default function Home() {
     const name = newShirtName.trim();
     if (!name || newShirtCost < 0) return;
     const id = `${Date.now()}`;
+    markConfigurationDirty();
     setShirts((current) => [...current, { id, name, cost: newShirtCost, active: true }]);
     setNewShirtName("");
     setNewShirtCost(0);
@@ -273,9 +380,10 @@ export default function Home() {
 
   function resetConfiguration() {
     if (!window.confirm("¿Restaurar parámetros y catálogo a sus valores iniciales?")) return;
+    markConfigurationDirty();
     setSettings(DEFAULT_SETTINGS);
     setShirts(DEFAULT_SHIRTS);
-    showNotice({ tone: "success", message: "Configuración inicial restaurada." });
+    void saveSharedConfiguration(DEFAULT_SETTINGS, DEFAULT_SHIRTS);
   }
 
   return (
@@ -313,6 +421,17 @@ export default function Home() {
 
       {view === "quote" ? (
         <section className="page-shell">
+          {configLoadError && (
+            <div className="configuration-alert" role="alert">
+              <span>No se pudieron cargar los precios compartidos. Las cotizaciones están pausadas hasta recuperar la conexión.</span>
+              <button className="button button-quiet" onClick={() => setConfigLoadAttempt((attempt) => attempt + 1)}>Reintentar</button>
+            </div>
+          )}
+          {configLoaded && !configInitialized && (
+            <div className="configuration-alert" role="status">
+              <span>El cotizador está terminando de configurar sus precios. Vuelve a intentarlo más tarde.</span>
+            </div>
+          )}
           <div className="hero no-print">
             <Image src={brodysPattern} alt="" fill priority sizes="100vw" className="hero-pattern" />
             <div className="hero-copy">
@@ -487,7 +606,22 @@ export default function Home() {
         </section>
       ) : (
         <section className="admin-shell no-print">
-          {!authReady ? (
+          {!ready ? (
+            <div className="login-card">
+              <div className="login-icon"><LockKeyhole size={21} /></div>
+              <p className="section-kicker">CONFIGURACIÓN COMPARTIDA</p>
+              <h1>Cargando datos</h1>
+              <p className="login-description">Estamos conectando con la configuración del cotizador.</p>
+            </div>
+          ) : !configLoaded ? (
+            <div className="login-card">
+              <div className="login-icon"><LockKeyhole size={21} /></div>
+              <p className="section-kicker">CONFIGURACIÓN COMPARTIDA</p>
+              <h1>No se pudo conectar</h1>
+              <p className="login-description">{configLoadError}</p>
+              <button className="button button-primary" onClick={() => setConfigLoadAttempt((attempt) => attempt + 1)}>Reintentar conexión</button>
+            </div>
+          ) : !authReady ? (
             <div className="login-card">
               <div className="login-icon"><LockKeyhole size={21} /></div>
               <p className="section-kicker">ÁREA PRIVADA</p>
@@ -515,6 +649,23 @@ export default function Home() {
                 <div><p className="section-kicker">PANEL DE CONTROL</p><h1>Administración</h1><p>Configura tus precios, prendas y datos del negocio.</p></div>
                 <button className="button button-quiet" onClick={logout}><LogOut size={15} /> Cerrar sesión</button>
               </div>
+              {!configInitialized && (
+                <div className="configuration-banner">
+                  <div>
+                    <strong>La configuración compartida aún no se ha publicado.</strong>
+                    <span>
+                      {legacyConfiguration
+                        ? "Puedes importar los precios y el catálogo anteriores guardados en este navegador."
+                        : "Guarda los valores actuales para que todos los clientes los reciban."}
+                    </span>
+                  </div>
+                  {legacyConfiguration && (
+                    <button className="button button-primary" onClick={importLegacyConfiguration} disabled={savingConfiguration}>
+                      Importar configuración anterior
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="admin-grid">
                 <section className="admin-card">
                   <div className="admin-card-title"><span className="admin-card-icon"><Sparkles size={17} /></span><div><h2>Parámetros de producción</h2><p>Costos y márgenes aplicados a cada cotización.</p></div></div>
@@ -541,7 +692,7 @@ export default function Home() {
                               <td><input aria-label={`Costo de ${shirt.name}`} type="number" min="0" value={shirt.cost} onChange={(event) => updateShirt(shirt.id, { cost: nonNegativeNumber(event.target.value) })} /></td>
                               <td className="sale-price">{formatCop(salePrice)}</td>
                               <td><button className={`toggle ${shirt.active ? "toggle-on" : ""}`} aria-label={`${shirt.active ? "Desactivar" : "Activar"} ${shirt.name}`} aria-pressed={shirt.active} onClick={() => updateShirt(shirt.id, { active: !shirt.active })}><span /></button></td>
-                              <td><button className="icon-button delete-button" aria-label={`Eliminar ${shirt.name}`} onClick={() => setShirts((current) => current.filter((entry) => entry.id !== shirt.id))}><Trash2 size={15} /></button></td>
+                              <td><button className="icon-button delete-button" aria-label={`Eliminar ${shirt.name}`} onClick={() => { markConfigurationDirty(); setShirts((current) => current.filter((entry) => entry.id !== shirt.id)); }}><Trash2 size={15} /></button></td>
                             </tr>
                           );
                         })}
@@ -575,7 +726,21 @@ export default function Home() {
                 </section>
               </div>
               <div className="admin-bottom">
-                <span><Check size={15} /> Cambios guardados automáticamente en este navegador</span>
+                <span>
+                  <Check size={15} />
+                  {configDirty
+                    ? "Hay cambios pendientes de guardar."
+                    : configInitialized
+                      ? "La configuración compartida está al día."
+                      : "La configuración inicial está pendiente de publicar."}
+                </span>
+                <button
+                  className="button button-primary"
+                  onClick={() => { void saveSharedConfiguration(); }}
+                  disabled={savingConfiguration || (!configDirty && configInitialized)}
+                >
+                  {savingConfiguration ? "Guardando..." : configInitialized ? "Guardar cambios para todos" : "Publicar configuración"}
+                </button>
                 <button className="button button-quiet" onClick={resetConfiguration}><RotateCcw size={15} /> Restaurar valores iniciales</button>
               </div>
               <p className="security-note"><LockKeyhole size={13} /> El acceso al panel se valida en el servidor y la sesión es privada.</p>
