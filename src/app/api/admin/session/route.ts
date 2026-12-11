@@ -1,0 +1,77 @@
+import { NextRequest, NextResponse } from "next/server";
+import {
+  ADMIN_SESSION_COOKIE,
+  ADMIN_SESSION_MAX_AGE,
+  createAdminSessionToken,
+  getAdminAuthConfig,
+  isAdminPasswordValid,
+  isAdminSessionValid,
+} from "@/lib/admin-auth";
+
+const AUTH_CONFIGURATION_ERROR =
+  "Configura ADMIN_PASSWORD (mínimo 12 caracteres) y ADMIN_SESSION_SECRET (mínimo 32 caracteres).";
+
+function configurationError() {
+  return NextResponse.json({ error: AUTH_CONFIGURATION_ERROR }, { status: 503 });
+}
+
+function isPasswordPayload(value: unknown): value is { password: string } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "password" in value &&
+    typeof value.password === "string"
+  );
+}
+
+export async function GET(request: NextRequest) {
+  const config = getAdminAuthConfig();
+  if (!config) return configurationError();
+
+  const token = request.cookies.get(ADMIN_SESSION_COOKIE)?.value ?? "";
+  return NextResponse.json({
+    authenticated: isAdminSessionValid(token, config.sessionSecret),
+  });
+}
+
+export async function POST(request: NextRequest) {
+  const config = getAdminAuthConfig();
+  if (!config) return configurationError();
+
+  let payload: unknown;
+  try {
+    payload = await request.json();
+  } catch {
+    return NextResponse.json({ error: "La solicitud no tiene un formato válido." }, { status: 400 });
+  }
+
+  if (!isPasswordPayload(payload) || payload.password.length > 1024) {
+    return NextResponse.json({ error: "Ingresa una contraseña válida." }, { status: 400 });
+  }
+
+  if (!isAdminPasswordValid(payload.password, config.password)) {
+    return NextResponse.json({ error: "La contraseña no es correcta." }, { status: 401 });
+  }
+
+  const response = NextResponse.json({ authenticated: true });
+  response.cookies.set(ADMIN_SESSION_COOKIE, createAdminSessionToken(config.sessionSecret), {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict",
+    path: "/",
+    maxAge: ADMIN_SESSION_MAX_AGE,
+  });
+  return response;
+}
+
+export async function DELETE() {
+  const response = NextResponse.json({ authenticated: false });
+  response.cookies.set(ADMIN_SESSION_COOKIE, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "strict",
+    path: "/",
+    maxAge: 0,
+  });
+  return response;
+}

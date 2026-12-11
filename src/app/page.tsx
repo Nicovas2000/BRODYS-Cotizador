@@ -46,8 +46,9 @@ export default function Home() {
   const [shirts, setShirts] = useState<ShirtReference[]>(DEFAULT_SHIRTS);
   const [ready, setReady] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
-  const [pin, setPin] = useState("");
-  const [pinError, setPinError] = useState("");
+  const [authReady, setAuthReady] = useState(false);
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
   const [notice, setNotice] = useState<Notice>(null);
 
   const [customerName, setCustomerName] = useState("");
@@ -85,6 +86,15 @@ export default function Home() {
               parsed.settings.email === "hola@norteestudio.co"
                 ? DEFAULT_SETTINGS.email
                 : parsed.settings.email ?? DEFAULT_SETTINGS.email,
+            whatsapp:
+              parsed.settings.whatsapp === "573000000000"
+                ? DEFAULT_SETTINGS.whatsapp
+                : parsed.settings.whatsapp ?? DEFAULT_SETTINGS.whatsapp,
+            city:
+              parsed.settings.city === "Bogotá, Colombia"
+                ? DEFAULT_SETTINGS.city
+                : parsed.settings.city ?? DEFAULT_SETTINGS.city,
+            mapsUrl: parsed.settings.mapsUrl ?? DEFAULT_SETTINGS.mapsUrl,
           });
         }
         if (Array.isArray(parsed.shirts)) setShirts(parsed.shirts);
@@ -95,6 +105,34 @@ export default function Home() {
       setReady(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (view !== "admin") return;
+    let active = true;
+    setAuthReady(false);
+    setAuthError("");
+
+    async function checkSession() {
+      try {
+        const response = await fetch("/api/admin/session", { cache: "no-store" });
+        const payload = (await response.json()) as { authenticated?: boolean; error?: string };
+        if (!response.ok) throw new Error(payload.error ?? "No fue posible verificar la sesión.");
+        if (active) setAuthenticated(payload.authenticated === true);
+      } catch (error) {
+        if (active) {
+          setAuthenticated(false);
+          setAuthError(error instanceof Error ? error.message : "No fue posible verificar la sesión.");
+        }
+      } finally {
+        if (active) setAuthReady(true);
+      }
+    }
+
+    void checkSession();
+    return () => {
+      active = false;
+    };
+  }, [view]);
 
   useEffect(() => {
     if (!ready) return;
@@ -132,14 +170,35 @@ export default function Home() {
     if (nextNotice) window.setTimeout(() => setNotice(null), 5000);
   }
 
-  function login(event: FormEvent<HTMLFormElement>) {
+  async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pin === "admin123") {
+    setAuthError("");
+    try {
+      const response = await fetch("/api/admin/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const payload = (await response.json()) as { error?: string };
+      if (!response.ok) throw new Error(payload.error ?? "No fue posible iniciar sesión.");
       setAuthenticated(true);
-      setPinError("");
-      setPin("");
-    } else {
-      setPinError("El PIN ingresado no es correcto.");
+      setPassword("");
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : "No fue posible iniciar sesión.");
+    }
+  }
+
+  async function logout() {
+    setAuthReady(false);
+    try {
+      const response = await fetch("/api/admin/session", { method: "DELETE" });
+      if (!response.ok) throw new Error("No fue posible cerrar la sesión.");
+      setAuthenticated(false);
+      setPassword("");
+      setView("quote");
+    } catch {
+      setAuthReady(true);
+      showNotice({ tone: "error", message: "No fue posible confirmar el cierre de sesión. Inténtalo de nuevo." });
     }
   }
 
@@ -396,7 +455,14 @@ export default function Home() {
           </section>
           <footer className="site-footer no-print">
             <span>© {new Date().getFullYear()} {settings.businessName}</span>
-            <span>{settings.whatsapp}{settings.email && <> <i /> {settings.email}</>} <i /> {settings.city}</span>
+            <span>
+              <a href={`https://wa.me/${settings.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">{settings.whatsapp}</a>
+              {settings.email && <> <i /> <a href={`mailto:${settings.email}`}>{settings.email}</a></>}
+              <i />
+              {settings.mapsUrl ? (
+                <a href={settings.mapsUrl} target="_blank" rel="noreferrer">{settings.city} <ArrowUpRight size={12} /></a>
+              ) : settings.city}
+            </span>
           </footer>
 
           {quote && selectedShirt && (
@@ -421,27 +487,33 @@ export default function Home() {
         </section>
       ) : (
         <section className="admin-shell no-print">
-          {!authenticated ? (
+          {!authReady ? (
+            <div className="login-card">
+              <div className="login-icon"><LockKeyhole size={21} /></div>
+              <p className="section-kicker">ÁREA PRIVADA</p>
+              <h1>Verificando acceso</h1>
+              <p className="login-description">Estamos comprobando tu sesión de administrador.</p>
+            </div>
+          ) : !authenticated ? (
             <div className="login-card">
               <div className="login-icon"><LockKeyhole size={21} /></div>
               <p className="section-kicker">ÁREA PRIVADA</p>
               <h1>Panel de administración</h1>
-              <p className="login-description">Ingresa tu PIN para administrar el catálogo y los precios.</p>
+              <p className="login-description">Acceso exclusivo para el administrador de BRODYS.</p>
               <form onSubmit={login}>
                 <label className="field-wrap">
-                  <span>PIN de acceso</span>
-                  <input type="password" value={pin} onChange={(event) => setPin(event.target.value)} placeholder="Ingresa tu PIN" autoComplete="current-password" autoFocus />
+                  <span>Contraseña de administrador</span>
+                  <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Ingresa tu contraseña" autoComplete="current-password" autoFocus />
                 </label>
-                {pinError && <p className="inline-error">{pinError}</p>}
-                <button className="button button-primary" type="submit">Ingresar al panel <ArrowUpRight size={16} /></button>
+                {authError && <p className="inline-error" role="alert">{authError}</p>}
+                <button className="button button-primary" type="submit" disabled={!password}>Ingresar al panel <ArrowUpRight size={16} /></button>
               </form>
-              <p className="pin-hint">PIN inicial: <code>admin123</code></p>
             </div>
           ) : (
             <>
               <div className="admin-heading">
                 <div><p className="section-kicker">PANEL DE CONTROL</p><h1>Administración</h1><p>Configura tus precios, prendas y datos del negocio.</p></div>
-                <button className="button button-quiet" onClick={() => setAuthenticated(false)}><LogOut size={15} /> Cerrar sesión</button>
+                <button className="button button-quiet" onClick={logout}><LogOut size={15} /> Cerrar sesión</button>
               </div>
               <div className="admin-grid">
                 <section className="admin-card">
@@ -489,9 +561,10 @@ export default function Home() {
                   <div className="admin-fields">
                     <label className="field-wrap"><span>Nombre de la empresa</span><input value={settings.businessName} onChange={(event) => updateSettings("businessName", event.target.value)} /></label>
                     <label className="field-wrap"><span>Slogan</span><input value={settings.slogan} onChange={(event) => updateSettings("slogan", event.target.value)} /></label>
-                    <label className="field-wrap"><span>WhatsApp para pedidos <small>con indicativo</small></span><input value={settings.whatsapp} onChange={(event) => updateSettings("whatsapp", event.target.value)} placeholder="573001234567" inputMode="tel" /></label>
+                    <label className="field-wrap"><span>WhatsApp para pedidos <small>con indicativo</small></span><input value={settings.whatsapp} onChange={(event) => updateSettings("whatsapp", event.target.value)} placeholder="+57 300 1234567" inputMode="tel" /></label>
                     <label className="field-wrap"><span>Correo electrónico</span><input type="email" value={settings.email} onChange={(event) => updateSettings("email", event.target.value)} /></label>
-                    <label className="field-wrap"><span>Ciudad</span><input value={settings.city} onChange={(event) => updateSettings("city", event.target.value)} /></label>
+                    <label className="field-wrap"><span>Ciudad y departamento</span><input value={settings.city} onChange={(event) => updateSettings("city", event.target.value)} /></label>
+                    <label className="field-wrap"><span>Enlace de Google Maps</span><input type="url" value={settings.mapsUrl} onChange={(event) => updateSettings("mapsUrl", event.target.value)} placeholder="https://maps.app.goo.gl/..." /></label>
                   </div>
                 </section>
 
@@ -505,7 +578,7 @@ export default function Home() {
                 <span><Check size={15} /> Cambios guardados automáticamente en este navegador</span>
                 <button className="button button-quiet" onClick={resetConfiguration}><RotateCcw size={15} /> Restaurar valores iniciales</button>
               </div>
-              <p className="security-note"><LockKeyhole size={13} /> El PIN protege esta vista en el navegador; no sustituye autenticación segura de servidor.</p>
+              <p className="security-note"><LockKeyhole size={13} /> El acceso al panel se valida en el servidor y la sesión es privada.</p>
             </>
           )}
         </section>

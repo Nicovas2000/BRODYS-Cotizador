@@ -15,6 +15,7 @@ export type QuoteSettings = {
   whatsapp: string;
   email: string;
   city: string;
+  mapsUrl: string;
   sheetsWebhook: string;
 };
 
@@ -40,9 +41,10 @@ export const DEFAULT_SETTINGS: QuoteSettings = {
   shirtProfitPercent: 50,
   businessName: "BRODYS Personalizados",
   slogan: "Diseños únicos, hechos para ti.",
-  whatsapp: "573000000000",
+  whatsapp: "573123311990",
   email: "",
-  city: "Bogotá, Colombia",
+  city: "Madrid, Cundinamarca",
+  mapsUrl: "https://maps.app.goo.gl/6Hvw7QWoRukXZzuz9",
   sheetsWebhook: "",
 };
 

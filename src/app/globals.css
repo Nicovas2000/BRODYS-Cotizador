@@ -111,6 +111,8 @@ button:disabled { cursor: not-allowed; opacity: .53; }
 .trust-strip small { color: #98a1aa; font-size: 9px; }
 .site-footer { display: flex; justify-content: space-between; padding: 18px 2px 6px; color: #9aa1a9; font-size: 10px; }
 .site-footer span:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.site-footer a { display: inline-flex; align-items: center; gap: 3px; color: inherit; text-decoration: none; }
+.site-footer a:hover { color: var(--ink); text-decoration: underline; }
 .site-footer i { width: 3px; height: 3px; border-radius: 50%; background: #c4b485; }
 
 .admin-shell { width: min(1040px, calc(100% - 48px)); min-height: calc(100vh - 74px); margin: 0 auto; padding: 48px 0 35px; }
@@ -121,8 +123,6 @@ button:disabled { cursor: not-allowed; opacity: .53; }
 .login-card form { display: flex; flex-direction: column; gap: 15px; }
 .button-primary { width: 100%; background: var(--ink); color: #fff; }
 .button-primary:hover { background: #0e2e1d; }
-.pin-hint { margin: 16px 0 0; color: #9aa2ab; font-size: 10px; text-align: center; }
-.pin-hint code { padding: 2px 5px; border-radius: 4px; background: #f2f3f5; color: #647082; }
 .admin-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-bottom: 24px; }
 .admin-heading h1 { margin: 4px 0 5px; font: 800 28px "Manrope", sans-serif; letter-spacing: -.8px; }
 .admin-heading > div > p:last-child { margin: 0; color: #828d99; font-size: 12px; }
