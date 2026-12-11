@@ -1,0 +1,494 @@
+"use client";
+
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  CircleHelp,
+  FileDown,
+  LockKeyhole,
+  LogOut,
+  MessageCircle,
+  Plus,
+  RotateCcw,
+  Shirt,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  calculateQuote,
+  DEFAULT_SETTINGS,
+  DEFAULT_SHIRTS,
+  formatCop,
+  type QuoteSettings,
+  type ShirtReference,
+} from "@/lib/quote";
+
+type View = "quote" | "admin";
+type Notice = { tone: "success" | "error"; message: string } | null;
+const STORAGE_KEY = "norte-estudio-dtf-v1";
+
+function nonNegativeNumber(value: string): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+}
+
+export default function Home() {
+  const [view, setView] = useState<View>("quote");
+  const [settings, setSettings] = useState<QuoteSettings>(DEFAULT_SETTINGS);
+  const [shirts, setShirts] = useState<ShirtReference[]>(DEFAULT_SHIRTS);
+  const [ready, setReady] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [notice, setNotice] = useState<Notice>(null);
+
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [shirtId, setShirtId] = useState(DEFAULT_SHIRTS[0].id);
+  const [width, setWidth] = useState(30);
+  const [height, setHeight] = useState(40);
+  const [quantity, setQuantity] = useState(1);
+  const [newShirtName, setNewShirtName] = useState("");
+  const [newShirtCost, setNewShirtCost] = useState(0);
+  const [quoteDate, setQuoteDate] = useState("");
+
+  useEffect(() => {
+    setQuoteDate(new Date().toLocaleDateString("es-CO"));
+    try {
+      const saved = window.localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as {
+          settings?: Partial<QuoteSettings>;
+          shirts?: ShirtReference[];
+        };
+        if (parsed.settings) setSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
+        if (Array.isArray(parsed.shirts)) setShirts(parsed.shirts);
+      }
+    } catch {
+      setNotice({ tone: "error", message: "No fue posible leer la configuración guardada." });
+    } finally {
+      setReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, shirts }));
+    } catch {
+      setNotice({ tone: "error", message: "No fue posible guardar los cambios en este navegador." });
+    }
+  }, [ready, settings, shirts]);
+
+  const activeShirts = useMemo(() => shirts.filter((shirt) => shirt.active), [shirts]);
+  const selectedShirt = activeShirts.find((shirt) => shirt.id === shirtId) ?? activeShirts[0];
+  const dimensionsValid = width > 0 && width <= 58 && height > 0;
+  const quantityValid = Number.isInteger(quantity) && quantity >= 1;
+  const quote = selectedShirt && dimensionsValid && quantityValid
+    ? calculateQuote({ width, height, quantity, shirt: selectedShirt }, settings)
+    : null;
+
+  useEffect(() => {
+    if (selectedShirt && selectedShirt.id !== shirtId) setShirtId(selectedShirt.id);
+  }, [selectedShirt, shirtId]);
+
+  function updateSettings<K extends keyof QuoteSettings>(key: K, value: QuoteSettings[K]) {
+    setSettings((current) => ({ ...current, [key]: value }));
+  }
+
+  function updateShirt(id: string, updates: Partial<ShirtReference>) {
+    setShirts((current) =>
+      current.map((shirt) => (shirt.id === id ? { ...shirt, ...updates } : shirt)),
+    );
+  }
+
+  function showNotice(nextNotice: Notice) {
+    setNotice(nextNotice);
+    if (nextNotice) window.setTimeout(() => setNotice(null), 5000);
+  }
+
+  function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pin === "admin123") {
+      setAuthenticated(true);
+      setPinError("");
+      setPin("");
+    } else {
+      setPinError("El PIN ingresado no es correcto.");
+    }
+  }
+
+  async function sendQuote() {
+    if (!quote || !selectedShirt || !customerName.trim() || !customerPhone.trim()) return;
+
+    const whatsappNumber = settings.whatsapp.replace(/\D/g, "");
+    if (!whatsappNumber) {
+      showNotice({ tone: "error", message: "Configura un número de WhatsApp válido en administración." });
+      return;
+    }
+
+    const message = [
+      `Hola, ${settings.businessName}. Quiero solicitar esta cotización:`,
+      "",
+      `Cliente: ${customerName.trim()}`,
+      `Teléfono: ${customerPhone.trim()}`,
+      `Referencia: ${selectedShirt.name}`,
+      `Estampado DTF: ${width} x ${height} cm`,
+      `Cantidad: ${quantity} camisa${quantity === 1 ? "" : "s"}`,
+      "",
+      `Camisa: ${formatCop(quote.shirtPrice)}`,
+      `Estampado DTF: ${formatCop(quote.dtfPrice)}`,
+      `Precio unitario: ${formatCop(quote.unitPrice)}`,
+      `Total de la cotización: ${formatCop(quote.total)}`,
+    ].join("\n");
+
+    window.open(
+      `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`,
+      "_blank",
+      "noopener,noreferrer",
+    );
+
+    if (settings.sheetsWebhook.trim()) {
+      try {
+        await fetch(settings.sheetsWebhook.trim(), {
+          method: "POST",
+          mode: "no-cors",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            fecha: new Date().toISOString(),
+            cliente: customerName.trim(),
+            telefono: customerPhone.trim(),
+            referencia: selectedShirt.name,
+            ancho_cm: width,
+            alto_cm: height,
+            cantidad: quantity,
+            precio_unitario: quote.unitPrice,
+            total: quote.total,
+          }),
+        });
+      } catch {
+        showNotice({
+          tone: "error",
+          message: "WhatsApp se abrió, pero no fue posible enviar la cotización a Google Sheets.",
+        });
+        return;
+      }
+    }
+    showNotice({ tone: "success", message: "Tu solicitud está lista en WhatsApp." });
+  }
+
+  function addShirt(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = newShirtName.trim();
+    if (!name || newShirtCost < 0) return;
+    const id = `${Date.now()}`;
+    setShirts((current) => [...current, { id, name, cost: newShirtCost, active: true }]);
+    setNewShirtName("");
+    setNewShirtCost(0);
+  }
+
+  function resetConfiguration() {
+    if (!window.confirm("¿Restaurar parámetros y catálogo a sus valores iniciales?")) return;
+    setSettings(DEFAULT_SETTINGS);
+    setShirts(DEFAULT_SHIRTS);
+    showNotice({ tone: "success", message: "Configuración inicial restaurada." });
+  }
+
+  return (
+    <main className="min-h-screen bg-paper text-ink">
+      <header className="site-header no-print">
+        <div className="header-inner">
+          <a className="brand-lockup" href="#" onClick={() => setView("quote")} aria-label="Ir al cotizador">
+            <span className="brand-icon"><Shirt size={19} strokeWidth={1.8} /></span>
+            <span className="brand-copy">
+              <span className="brand-name">{settings.businessName}</span>
+              <span className="brand-caption">COTIZADOR DTF</span>
+            </span>
+          </a>
+          <nav className="top-nav" aria-label="Navegación principal">
+            <button
+              className={`nav-link ${view === "quote" ? "nav-link-active" : ""}`}
+              onClick={() => setView("quote")}
+            >
+              Cotizador
+            </button>
+            <button
+              className={`nav-link ${view === "admin" ? "nav-link-active" : ""}`}
+              onClick={() => setView("admin")}
+            >
+              <LockKeyhole size={15} /> Administración
+            </button>
+          </nav>
+          <a className="header-contact" href={`https://wa.me/${settings.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">
+            <span className="contact-dot" />
+            <span>WhatsApp · {settings.whatsapp}</span>
+            <ArrowUpRight size={15} />
+          </a>
+        </div>
+      </header>
+
+      {view === "quote" ? (
+        <section className="page-shell">
+          <div className="hero no-print">
+            <div className="hero-copy">
+              <div className="eyebrow"><Sparkles size={14} /> PERSONALIZA. COTIZA. ESTRENA.</div>
+              <h1>Tu idea, <span>hecha prenda.</span></h1>
+              <p>{settings.slogan} Camisas estampadas en DTF, creadas a tu medida.</p>
+            </div>
+            <div className="hero-stamp" aria-hidden="true">
+              <span className="stamp-top">HECHO PARA TI</span>
+              <span className="stamp-symbol">N.</span>
+              <span className="stamp-bottom">DTF · COLOMBIA</span>
+            </div>
+          </div>
+
+          <div className="quote-layout">
+            <section className="form-card quote-form no-print" aria-labelledby="form-title">
+              <div className="section-heading">
+                <span className="step-number">01</span>
+                <div>
+                  <p className="section-kicker">EMPECEMOS</p>
+                  <h2 id="form-title">Cuéntanos qué necesitas</h2>
+                </div>
+              </div>
+
+              <div className="form-section">
+                <p className="field-group-label">TUS DATOS</p>
+                <div className="field-grid">
+                  <label className="field-wrap">
+                    <span>Nombre completo</span>
+                    <input value={customerName} onChange={(event) => setCustomerName(event.target.value)} placeholder="Ej. Laura Martínez" autoComplete="name" />
+                  </label>
+                  <label className="field-wrap">
+                    <span>Teléfono / WhatsApp</span>
+                    <input value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} placeholder="Ej. 300 123 4567" inputMode="tel" autoComplete="tel" />
+                  </label>
+                </div>
+              </div>
+
+              <div className="form-section">
+                <p className="field-group-label">TU PRENDA</p>
+                <label className="field-wrap">
+                  <span>Referencia de camisa</span>
+                  <span className="select-shell">
+                    <select value={selectedShirt?.id ?? ""} onChange={(event) => setShirtId(event.target.value)} disabled={!activeShirts.length}>
+                      {activeShirts.map((shirt) => <option value={shirt.id} key={shirt.id}>{shirt.name}</option>)}
+                    </select>
+                    <ChevronDown size={16} />
+                  </span>
+                </label>
+                {!activeShirts.length && <p className="inline-error">No hay referencias disponibles. Escríbenos por WhatsApp.</p>}
+              </div>
+
+              <div className="form-section">
+                <div className="field-label-row">
+                  <p className="field-group-label">MEDIDAS DEL ESTAMPADO</p>
+                  <span className="measurement-hint"><CircleHelp size={13} /> Máximo 58 cm de ancho</span>
+                </div>
+                <div className="measure-grid">
+                  <label className="field-wrap">
+                    <span>Ancho <small>cm</small></span>
+                    <input type="number" min="0.1" max="58" step="0.1" value={width} onChange={(event) => setWidth(Number(event.target.value))} aria-invalid={width > 58} />
+                  </label>
+                  <span className="measure-times">×</span>
+                  <label className="field-wrap">
+                    <span>Alto <small>cm</small></span>
+                    <input type="number" min="0.1" step="0.1" value={height} onChange={(event) => setHeight(Number(event.target.value))} aria-invalid={height <= 0} />
+                  </label>
+                </div>
+                {width > 58 && <p className="inline-error">El ancho del diseño no puede superar los 58 cm.</p>}
+                {width <= 0 && <p className="inline-error">Ingresa un ancho mayor a 0 cm.</p>}
+                {height <= 0 && <p className="inline-error">Ingresa un alto mayor a 0 cm.</p>}
+              </div>
+
+              <div className="form-section quantity-section">
+                <label className="field-wrap quantity-field">
+                  <span className="field-group-label">CANTIDAD DE CAMISAS</span>
+                  <span className="quantity-control">
+                    <button aria-label="Disminuir cantidad" onClick={() => setQuantity((current) => Math.max(1, current - 1))}>−</button>
+                    <input type="number" min="1" step="1" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} />
+                    <button aria-label="Aumentar cantidad" onClick={() => setQuantity((current) => current + 1)}>+</button>
+                  </span>
+                </label>
+                {!quantityValid && <p className="inline-error">La cantidad debe ser un número entero de al menos 1.</p>}
+              </div>
+            </section>
+
+            <aside className="summary-card" aria-label="Resumen de la cotización">
+              <div className="summary-top">
+                <div className="summary-mark"><Sparkles size={17} /></div>
+                <p className="section-kicker">TU COTIZACIÓN</p>
+                <h2>Un diseño único.<br />Un precio claro.</h2>
+                <p className="summary-subtitle">Precios finales en pesos colombianos.</p>
+              </div>
+              <div className="summary-details">
+                <div className="summary-row">
+                  <span>Referencia</span>
+                  <strong>{selectedShirt?.name ?? "—"}</strong>
+                </div>
+                <div className="summary-row">
+                  <span>Estampado DTF</span>
+                  <strong>{dimensionsValid ? `${width} × ${height} cm` : "—"}</strong>
+                </div>
+                <div className="summary-row">
+                  <span>Cantidad</span>
+                  <strong>{quantityValid ? `${quantity} ${quantity === 1 ? "unidad" : "unidades"}` : "—"}</strong>
+                </div>
+              </div>
+              <div className="price-block">
+                <span>Precio por camisa estampada</span>
+                <strong>{quote ? formatCop(quote.unitPrice) : "—"}</strong>
+              </div>
+              <div className="total-block">
+                <div><span>Total a pagar</span><small>{quantityValid ? `${quantity} ${quantity === 1 ? "camisa" : "camisas"}` : ""}</small></div>
+                <strong>{quote ? formatCop(quote.total) : "—"}</strong>
+              </div>
+              <div className="summary-actions no-print">
+                <button
+                  className="button button-whatsapp"
+                  onClick={sendQuote}
+                  disabled={!quote || !customerName.trim() || !customerPhone.trim()}
+                >
+                  <MessageCircle size={17} /> Solicitar por WhatsApp
+                </button>
+                <button className="button button-print" onClick={() => window.print()} disabled={!quote}>
+                  <FileDown size={17} /> Descargar / imprimir
+                </button>
+              </div>
+              <p className="secure-note"><LockKeyhole size={12} /> Tus datos se usan solo para esta cotización.</p>
+            </aside>
+          </div>
+
+          <section className="trust-strip no-print">
+            <div><span className="trust-icon"><Check size={15} /></span><span><strong>Impresión DTF premium</strong><small>Color y detalle que perduran</small></span></div>
+            <div><span className="trust-icon"><Check size={15} /></span><span><strong>Hecho a tu medida</strong><small>Diseños personalizados</small></span></div>
+            <div><span className="trust-icon"><Check size={15} /></span><span><strong>Atención cercana</strong><small>{settings.city}</small></span></div>
+          </section>
+          <footer className="site-footer no-print">
+            <span>© {new Date().getFullYear()} {settings.businessName}</span>
+            <span>{settings.whatsapp} <i /> {settings.email} <i /> {settings.city}</span>
+          </footer>
+
+          {quote && selectedShirt && (
+            <article className="print-document">
+              <div className="print-brand">
+                <div><strong>{settings.businessName}</strong><span>{settings.slogan}</span></div>
+                <div className="print-contact">{settings.whatsapp}<br />{settings.email}<br />{settings.city}</div>
+              </div>
+              <div className="print-title"><span>COTIZACIÓN DE CAMISAS ESTAMPADAS</span><small>{quoteDate}</small></div>
+              <p className="print-customer"><strong>Cliente:</strong> {customerName || "—"} &nbsp;&nbsp; <strong>Teléfono:</strong> {customerPhone || "—"}</p>
+              <table className="print-table">
+                <thead><tr><th>Referencia</th><th>Estampado</th><th>Cantidad</th><th>Precio unitario</th><th>Total</th></tr></thead>
+                <tbody><tr><td>{selectedShirt.name}</td><td>{width} × {height} cm</td><td>{quantity}</td><td>{formatCop(quote.unitPrice)}</td><td>{formatCop(quote.total)}</td></tr></tbody>
+              </table>
+              <div className="print-total"><span>Total a pagar</span><strong>{formatCop(quote.total)}</strong></div>
+              <p className="print-footnote">Gracias por cotizar con {settings.businessName}. Precios en pesos colombianos.</p>
+            </article>
+          )}
+        </section>
+      ) : (
+        <section className="admin-shell no-print">
+          {!authenticated ? (
+            <div className="login-card">
+              <div className="login-icon"><LockKeyhole size={21} /></div>
+              <p className="section-kicker">ÁREA PRIVADA</p>
+              <h1>Panel de administración</h1>
+              <p className="login-description">Ingresa tu PIN para administrar el catálogo y los precios.</p>
+              <form onSubmit={login}>
+                <label className="field-wrap">
+                  <span>PIN de acceso</span>
+                  <input type="password" value={pin} onChange={(event) => setPin(event.target.value)} placeholder="Ingresa tu PIN" autoComplete="current-password" autoFocus />
+                </label>
+                {pinError && <p className="inline-error">{pinError}</p>}
+                <button className="button button-primary" type="submit">Ingresar al panel <ArrowUpRight size={16} /></button>
+              </form>
+              <p className="pin-hint">PIN inicial: <code>admin123</code></p>
+            </div>
+          ) : (
+            <>
+              <div className="admin-heading">
+                <div><p className="section-kicker">PANEL DE CONTROL</p><h1>Administración</h1><p>Configura tus precios, prendas y datos del negocio.</p></div>
+                <button className="button button-quiet" onClick={() => setAuthenticated(false)}><LogOut size={15} /> Cerrar sesión</button>
+              </div>
+              <div className="admin-grid">
+                <section className="admin-card">
+                  <div className="admin-card-title"><span className="admin-card-icon"><Sparkles size={17} /></span><div><h2>Parámetros de producción</h2><p>Costos y márgenes aplicados a cada cotización.</p></div></div>
+                  <div className="admin-fields">
+                    <label className="field-wrap"><span>Costo por metro DTF <small>COP</small></span><input type="number" min="0" value={settings.dtfMeterCost} onChange={(event) => updateSettings("dtfMeterCost", nonNegativeNumber(event.target.value))} /></label>
+                    <label className="field-wrap"><span>Desperdicio DTF <small>%</small></span><input type="number" min="0" step="0.1" value={settings.dtfWastePercent} onChange={(event) => updateSettings("dtfWastePercent", nonNegativeNumber(event.target.value))} /></label>
+                    <label className="field-wrap"><span>Ganancia DTF <small>%</small></span><input type="number" min="0" step="0.1" value={settings.dtfProfitPercent} onChange={(event) => updateSettings("dtfProfitPercent", nonNegativeNumber(event.target.value))} /></label>
+                    <label className="field-wrap"><span>Margen de camisas <small>%</small></span><input type="number" min="0" step="0.1" value={settings.shirtProfitPercent} onChange={(event) => updateSettings("shirtProfitPercent", nonNegativeNumber(event.target.value))} /></label>
+                  </div>
+                  <div className="calculation-note"><CircleHelp size={14} /><span>El costo DTF se calcula sobre un rollo de <strong>58 × 100 cm (5.800 cm²)</strong>.</span></div>
+                </section>
+
+                <section className="admin-card">
+                  <div className="admin-card-title"><span className="admin-card-icon"><Shirt size={17} /></span><div><h2>Catálogo de camisas</h2><p>Activa las referencias que verán tus clientes.</p></div></div>
+                  <div className="catalog-table-wrap">
+                    <table className="catalog-table">
+                      <thead><tr><th>Referencia</th><th>Costo compra</th><th>Precio venta</th><th>Activa</th><th aria-label="Acciones" /></tr></thead>
+                      <tbody>
+                        {shirts.map((shirt) => {
+                          const salePrice = shirt.cost * (1 + settings.shirtProfitPercent / 100);
+                          return (
+                            <tr key={shirt.id}>
+                              <td><input aria-label={`Nombre de ${shirt.name}`} value={shirt.name} onChange={(event) => updateShirt(shirt.id, { name: event.target.value })} /></td>
+                              <td><input aria-label={`Costo de ${shirt.name}`} type="number" min="0" value={shirt.cost} onChange={(event) => updateShirt(shirt.id, { cost: nonNegativeNumber(event.target.value) })} /></td>
+                              <td className="sale-price">{formatCop(salePrice)}</td>
+                              <td><button className={`toggle ${shirt.active ? "toggle-on" : ""}`} aria-label={`${shirt.active ? "Desactivar" : "Activar"} ${shirt.name}`} aria-pressed={shirt.active} onClick={() => updateShirt(shirt.id, { active: !shirt.active })}><span /></button></td>
+                              <td><button className="icon-button delete-button" aria-label={`Eliminar ${shirt.name}`} onClick={() => setShirts((current) => current.filter((entry) => entry.id !== shirt.id))}><Trash2 size={15} /></button></td>
+                            </tr>
+                          );
+                        })}
+                        {!shirts.length && <tr><td colSpan={5} className="empty-table">Aún no hay referencias. Agrega una nueva abajo.</td></tr>}
+                      </tbody>
+                    </table>
+                  </div>
+                  <form className="add-shirt-form" onSubmit={addShirt}>
+                    <label className="field-wrap"><span>Nueva referencia</span><input value={newShirtName} onChange={(event) => setNewShirtName(event.target.value)} placeholder="Ej. Manga larga" required /></label>
+                    <label className="field-wrap"><span>Costo de compra <small>COP</small></span><input type="number" min="0" value={newShirtCost} onChange={(event) => setNewShirtCost(nonNegativeNumber(event.target.value))} required /></label>
+                    <button className="button button-add" type="submit"><Plus size={16} /> Agregar</button>
+                  </form>
+                </section>
+
+                <section className="admin-card">
+                  <div className="admin-card-title"><span className="admin-card-icon"><MessageCircle size={17} /></span><div><h2>Datos del negocio</h2><p>Información visible en la cotización.</p></div></div>
+                  <div className="admin-fields">
+                    <label className="field-wrap"><span>Nombre de la empresa</span><input value={settings.businessName} onChange={(event) => updateSettings("businessName", event.target.value)} /></label>
+                    <label className="field-wrap"><span>Slogan</span><input value={settings.slogan} onChange={(event) => updateSettings("slogan", event.target.value)} /></label>
+                    <label className="field-wrap"><span>WhatsApp para pedidos <small>con indicativo</small></span><input value={settings.whatsapp} onChange={(event) => updateSettings("whatsapp", event.target.value)} placeholder="573001234567" inputMode="tel" /></label>
+                    <label className="field-wrap"><span>Correo electrónico</span><input type="email" value={settings.email} onChange={(event) => updateSettings("email", event.target.value)} /></label>
+                    <label className="field-wrap"><span>Ciudad</span><input value={settings.city} onChange={(event) => updateSettings("city", event.target.value)} /></label>
+                  </div>
+                </section>
+
+                <section className="admin-card">
+                  <div className="admin-card-title"><span className="admin-card-icon"><FileDown size={17} /></span><div><h2>Google Sheets <span className="optional-tag">OPCIONAL</span></h2><p>Registra cada solicitud enviada desde el cotizador.</p></div></div>
+                  <label className="field-wrap"><span>URL del Webhook de Apps Script</span><input type="url" value={settings.sheetsWebhook} onChange={(event) => updateSettings("sheetsWebhook", event.target.value)} placeholder="https://script.google.com/macros/s/..." /></label>
+                  <p className="webhook-hint">La integración se ejecuta en el navegador cuando el cliente solicita su cotización por WhatsApp.</p>
+                </section>
+              </div>
+              <div className="admin-bottom">
+                <span><Check size={15} /> Cambios guardados automáticamente en este navegador</span>
+                <button className="button button-quiet" onClick={resetConfiguration}><RotateCcw size={15} /> Restaurar valores iniciales</button>
+              </div>
+              <p className="security-note"><LockKeyhole size={13} /> El PIN protege esta vista en el navegador; no sustituye autenticación segura de servidor.</p>
+            </>
+          )}
+        </section>
+      )}
+
+      {notice && (
+        <div className={`toast toast-${notice.tone}`} role="status">
+          {notice.tone === "success" ? <Check size={16} /> : <X size={16} />}
+          <span>{notice.message}</span>
+          <button aria-label="Cerrar notificación" onClick={() => setNotice(null)}><X size={15} /></button>
+        </div>
+      )}
+      {!ready && <div className="loading-indicator" aria-hidden="true" />}
+    </main>
+  );
+}
