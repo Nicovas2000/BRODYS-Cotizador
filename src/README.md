@@ -1,8 +1,8 @@
 # BRODYS Personalizados · Cotizador DTF
 
-Aplicación Next.js (App Router) para cotizar camisas estampadas. El catálogo, los precios y los datos del negocio se comparten mediante Supabase.
+Aplicación Next.js (App Router) para cotizar productos estampados (camisas, hoodies, vasos, etc.). Cada cotización admite hasta 20 productos. El catálogo, los precios y los datos del negocio se comparten mediante Supabase.
 
-El precio unitario cotizado se redondea hacia arriba al siguiente múltiplo de $100 antes de calcular el total por cantidad.
+El precio unitario de cada producto se redondea hacia arriba al siguiente múltiplo de $100 antes de calcular el total por cantidad.
 
 ## Probar en local
 
@@ -39,3 +39,4 @@ La contraseña y la clave `SUPABASE_SERVICE_ROLE_KEY` solo se usan en el servido
 - `/api/config` solo entrega precios de venta y datos de contacto. Los costos, los márgenes y la URL del webhook requieren sesión de administrador.
 - El inicio de sesión admite 5 intentos cada 15 minutos por IP; las solicitudes de cotización, 30 cada 10 minutos. Si falta la tabla en Supabase se usa un respaldo en memoria, menos estricto.
 - El webhook opcional de Apps Script se invoca desde el servidor, que recalcula el precio. Debe empezar por `https://script.google.com/` y estar publicado con acceso para cualquier persona.
+- Cada producto de una cotización llega a Apps Script como una solicitud separada (una fila), con los mismos campos de siempre más `cotizacion`, `producto` y `total_cotizacion`. Para ver estos tres en la hoja hay que agregarlos al script.

@@ -29,6 +29,7 @@ import {
   formatCop,
   isQuantityValid,
   MAX_DESIGN_WIDTH_CM,
+  MAX_QUOTE_ITEMS,
   type PublicConfiguration,
   type QuoteSettings,
   type ShirtReference,
@@ -37,6 +38,14 @@ import {
 type View = "quote" | "admin";
 type Notice = { tone: "success" | "error"; message: string } | null;
 const STORAGE_KEY = "norte-estudio-dtf-v1";
+
+type QuoteItem = {
+  key: number;
+  shirtId: string;
+  width: number;
+  height: number;
+  quantity: number;
+};
 
 type AdminConfiguration = {
   settings: QuoteSettings;
@@ -84,6 +93,14 @@ function readLegacyConfiguration(defaults: AdminConfiguration): AdminConfigurati
   };
 }
 
+function createQuoteItem(key: number): QuoteItem {
+  return { key, shirtId: "", width: 30, height: 40, quantity: 1 };
+}
+
+function formatUnits(quantity: number): string {
+  return `${quantity} ${quantity === 1 ? "unidad" : "unidades"}`;
+}
+
 function nonNegativeNumber(value: string): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
@@ -114,10 +131,8 @@ export default function Home() {
 
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [shirtId, setShirtId] = useState("");
-  const [width, setWidth] = useState(30);
-  const [height, setHeight] = useState(40);
-  const [quantity, setQuantity] = useState(1);
+  const [items, setItems] = useState<QuoteItem[]>(() => [createQuoteItem(1)]);
+  const nextItemKey = useRef(2);
   const [newShirtName, setNewShirtName] = useState("");
   const [newShirtCost, setNewShirtCost] = useState(0);
   const [quoteDate, setQuoteDate] = useState("");
@@ -226,22 +241,46 @@ export default function Home() {
 
   const business = publicConfiguration?.business ?? DEFAULT_BUSINESS;
   const activeShirts = useMemo(() => publicConfiguration?.shirts ?? [], [publicConfiguration]);
-  const selectedShirt = activeShirts.find((shirt) => shirt.id === shirtId) ?? activeShirts[0];
-  const dimensionsValid = areDimensionsValid(width, height);
-  const quantityValid = isQuantityValid(quantity);
-  const quote = publicConfiguration?.initialized && selectedShirt && dimensionsValid && quantityValid
-    ? calculateQuote({
-        width,
-        height,
-        quantity,
-        shirtPrice: selectedShirt.price,
-        dtfPricePerCm2: publicConfiguration.dtfPricePerCm2,
-      })
+  const quoteLines = items.map((item) => {
+    const product = activeShirts.find((shirt) => shirt.id === item.shirtId) ?? activeShirts[0];
+    const dimensionsValid = areDimensionsValid(item.width, item.height);
+    const quantityValid = isQuantityValid(item.quantity);
+    const totals = publicConfiguration?.initialized && product && dimensionsValid && quantityValid
+      ? calculateQuote({
+          width: item.width,
+          height: item.height,
+          quantity: item.quantity,
+          shirtPrice: product.price,
+          dtfPricePerCm2: publicConfiguration.dtfPricePerCm2,
+        })
+      : null;
+    return { item, product, dimensionsValid, quantityValid, totals };
+  });
+  // Solo hay cotización cuando todos los productos son válidos: nunca se muestra un total parcial.
+  const pricedLines = quoteLines.flatMap(({ item, product, totals }) =>
+    product && totals ? [{ item, product, totals }] : [],
+  );
+  const quote = pricedLines.length === items.length
+    ? {
+        lines: pricedLines,
+        units: pricedLines.reduce((sum, line) => sum + line.item.quantity, 0),
+        total: pricedLines.reduce((sum, line) => sum + line.totals.total, 0),
+      }
     : null;
 
-  useEffect(() => {
-    if (selectedShirt && selectedShirt.id !== shirtId) setShirtId(selectedShirt.id);
-  }, [selectedShirt, shirtId]);
+  function updateItem(key: number, updates: Partial<Omit<QuoteItem, "key">>) {
+    setItems((current) => current.map((item) => (item.key === key ? { ...item, ...updates } : item)));
+  }
+
+  function addItem() {
+    const key = nextItemKey.current;
+    nextItemKey.current += 1;
+    setItems((current) => (current.length < MAX_QUOTE_ITEMS ? [...current, createQuoteItem(key)] : current));
+  }
+
+  function removeItem(key: number) {
+    setItems((current) => (current.length > 1 ? current.filter((item) => item.key !== key) : current));
+  }
 
   function updateSettings<K extends keyof QuoteSettings>(key: K, value: QuoteSettings[K]) {
     markConfigurationDirty();
@@ -351,7 +390,7 @@ export default function Home() {
   }
 
   async function sendQuote() {
-    if (!quote || !selectedShirt || !customerName.trim() || !customerPhone.trim()) return;
+    if (!quote || !customerName.trim() || !customerPhone.trim()) return;
 
     const whatsappNumber = business.whatsapp.replace(/\D/g, "");
     if (!whatsappNumber) {
@@ -364,15 +403,15 @@ export default function Home() {
       "",
       `Cliente: ${customerName.trim()}`,
       `Teléfono: ${customerPhone.trim()}`,
-      `Referencia: ${selectedShirt.name}`,
-      `Estampado DTF: ${width} x ${height} cm`,
-      `Cantidad: ${quantity} camisa${quantity === 1 ? "" : "s"}`,
       "",
-      `Subtotal unitario antes del redondeo: ${formatCop(quote.subtotal)}`,
-      ...(quote.roundingAdjustment > 0
-        ? [`Ajuste por redondeo: ${formatCop(quote.roundingAdjustment)}`]
-        : []),
-      `Precio unitario: ${formatCop(quote.unitPrice)}`,
+      ...quote.lines.flatMap(({ item, product, totals }, index) => [
+        quote.lines.length > 1 ? `*Producto ${index + 1}: ${product.name}*` : `Referencia: ${product.name}`,
+        `Estampado DTF: ${item.width} x ${item.height} cm`,
+        `Cantidad: ${formatUnits(item.quantity)}`,
+        `Precio unitario: ${formatCop(totals.unitPrice)}`,
+        ...(quote.lines.length > 1 ? [`Subtotal: ${formatCop(totals.total)}`] : []),
+        "",
+      ]),
       `Total de la cotización: ${formatCop(quote.total)}`,
     ].join("\n");
 
@@ -391,10 +430,12 @@ export default function Home() {
         body: JSON.stringify({
           customerName: customerName.trim(),
           customerPhone: customerPhone.trim(),
-          shirtId: selectedShirt.id,
-          width,
-          height,
-          quantity,
+          items: quote.lines.map(({ item, product }) => ({
+            shirtId: product.id,
+            width: item.width,
+            height: item.height,
+            quantity: item.quantity,
+          })),
         }),
       });
       if (!response.ok) throw new Error("No fue posible registrar la solicitud.");
@@ -516,52 +557,66 @@ export default function Home() {
                 </div>
               </div>
 
-              <div className="form-section">
-                <p className="field-group-label">TU PRENDA</p>
-                <label className="field-wrap">
-                  <span>Referencia de camisa</span>
-                  <span className="select-shell">
-                    <select value={selectedShirt?.id ?? ""} onChange={(event) => setShirtId(event.target.value)} disabled={!activeShirts.length}>
-                      {activeShirts.map((shirt) => <option value={shirt.id} key={shirt.id}>{shirt.name}</option>)}
-                    </select>
-                    <ChevronDown size={16} />
-                  </span>
-                </label>
-                {publicConfiguration && !activeShirts.length && <p className="inline-error">No hay referencias disponibles. Escríbenos por WhatsApp.</p>}
-              </div>
+              {publicConfiguration && !activeShirts.length && <p className="inline-error">No hay referencias disponibles. Escríbenos por WhatsApp.</p>}
 
-              <div className="form-section">
-                <div className="field-label-row">
-                  <p className="field-group-label">MEDIDAS DEL ESTAMPADO</p>
-                  <span className="measurement-hint"><CircleHelp size={13} /> Máximo 58 cm de ancho</span>
-                </div>
-                <div className="measure-grid">
+              {quoteLines.map(({ item, product, quantityValid }, index) => (
+                <fieldset className="quote-item" key={item.key}>
+                  <legend className="sr-only">Producto {index + 1}</legend>
+                  <div className="quote-item-heading">
+                    <p className="field-group-label">PRODUCTO {index + 1}</p>
+                    {items.length > 1 && (
+                      <button type="button" className="icon-button delete-button" aria-label={`Quitar producto ${index + 1}`} onClick={() => removeItem(item.key)}><Trash2 size={15} /></button>
+                    )}
+                  </div>
                   <label className="field-wrap">
-                    <span>Ancho <small>cm</small></span>
-                    <input type="number" min="0.1" max={MAX_DESIGN_WIDTH_CM} step="0.1" value={width} onChange={(event) => setWidth(Number(event.target.value))} aria-invalid={width > MAX_DESIGN_WIDTH_CM} />
+                    <span>Referencia</span>
+                    <span className="select-shell">
+                      <select value={product?.id ?? ""} onChange={(event) => updateItem(item.key, { shirtId: event.target.value })} disabled={!activeShirts.length}>
+                        {activeShirts.map((shirt) => <option value={shirt.id} key={shirt.id}>{shirt.name}</option>)}
+                      </select>
+                      <ChevronDown size={16} />
+                    </span>
                   </label>
-                  <span className="measure-times">×</span>
-                  <label className="field-wrap">
-                    <span>Alto <small>cm</small></span>
-                    <input type="number" min="0.1" step="0.1" value={height} onChange={(event) => setHeight(Number(event.target.value))} aria-invalid={height <= 0} />
-                  </label>
-                </div>
-                {width > MAX_DESIGN_WIDTH_CM && <p className="inline-error">El ancho del diseño no puede superar los 58 cm.</p>}
-                {width <= 0 && <p className="inline-error">Ingresa un ancho mayor a 0 cm.</p>}
-                {height <= 0 && <p className="inline-error">Ingresa un alto mayor a 0 cm.</p>}
-              </div>
 
-              <div className="form-section quantity-section">
-                <label className="field-wrap quantity-field">
-                  <span className="field-group-label">CANTIDAD DE CAMISAS</span>
-                  <span className="quantity-control">
-                    <button aria-label="Disminuir cantidad" onClick={() => setQuantity((current) => Math.max(1, current - 1))}>−</button>
-                    <input type="number" min="1" step="1" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} />
-                    <button aria-label="Aumentar cantidad" onClick={() => setQuantity((current) => current + 1)}>+</button>
-                  </span>
-                </label>
-                {!quantityValid && <p className="inline-error">La cantidad debe ser un número entero de al menos 1.</p>}
-              </div>
+                  <div className="form-section">
+                    <div className="field-label-row">
+                      <p className="field-group-label">MEDIDAS DEL ESTAMPADO</p>
+                      <span className="measurement-hint"><CircleHelp size={13} /> Máximo {MAX_DESIGN_WIDTH_CM} cm de ancho</span>
+                    </div>
+                    <div className="measure-grid">
+                      <label className="field-wrap">
+                        <span>Ancho <small>cm</small></span>
+                        <input type="number" min="0.1" max={MAX_DESIGN_WIDTH_CM} step="0.1" value={item.width} onChange={(event) => updateItem(item.key, { width: Number(event.target.value) })} aria-invalid={item.width <= 0 || item.width > MAX_DESIGN_WIDTH_CM} />
+                      </label>
+                      <span className="measure-times">×</span>
+                      <label className="field-wrap">
+                        <span>Alto <small>cm</small></span>
+                        <input type="number" min="0.1" step="0.1" value={item.height} onChange={(event) => updateItem(item.key, { height: Number(event.target.value) })} aria-invalid={item.height <= 0} />
+                      </label>
+                    </div>
+                    {item.width > MAX_DESIGN_WIDTH_CM && <p className="inline-error">El ancho del diseño no puede superar los {MAX_DESIGN_WIDTH_CM} cm.</p>}
+                    {item.width <= 0 && <p className="inline-error">Ingresa un ancho mayor a 0 cm.</p>}
+                    {item.height <= 0 && <p className="inline-error">Ingresa un alto mayor a 0 cm.</p>}
+                  </div>
+
+                  <div className="form-section quantity-section">
+                    <div className="field-wrap quantity-field">
+                      <span className="field-group-label">CANTIDAD</span>
+                      <span className="quantity-control">
+                        <button type="button" aria-label={`Disminuir cantidad del producto ${index + 1}`} onClick={() => updateItem(item.key, { quantity: Math.max(1, item.quantity - 1) })}>−</button>
+                        <input type="number" min="1" step="1" aria-label={`Cantidad del producto ${index + 1}`} value={item.quantity} onChange={(event) => updateItem(item.key, { quantity: Number(event.target.value) })} />
+                        <button type="button" aria-label={`Aumentar cantidad del producto ${index + 1}`} onClick={() => updateItem(item.key, { quantity: item.quantity + 1 })}>+</button>
+                      </span>
+                    </div>
+                    {!quantityValid && <p className="inline-error">La cantidad debe ser un número entero de al menos 1.</p>}
+                  </div>
+                </fieldset>
+              ))}
+
+              <button type="button" className="button button-add-item" onClick={addItem} disabled={!activeShirts.length || items.length >= MAX_QUOTE_ITEMS}>
+                <Plus size={16} /> Agregar otro producto
+              </button>
+              {items.length >= MAX_QUOTE_ITEMS && <p className="inline-error">Puedes cotizar hasta {MAX_QUOTE_ITEMS} productos a la vez.</p>}
             </section>
 
             <aside className="summary-card no-print" aria-label="Resumen de la cotización">
@@ -572,25 +627,19 @@ export default function Home() {
                 <p className="summary-subtitle">Precios finales en pesos colombianos.</p>
               </div>
               <div className="summary-details">
-                <div className="summary-row">
-                  <span>Referencia</span>
-                  <strong>{selectedShirt?.name ?? "—"}</strong>
-                </div>
-                <div className="summary-row">
-                  <span>Estampado DTF</span>
-                  <strong>{dimensionsValid ? `${width} × ${height} cm` : "—"}</strong>
-                </div>
-                <div className="summary-row">
-                  <span>Cantidad</span>
-                  <strong>{quantityValid ? `${quantity} ${quantity === 1 ? "unidad" : "unidades"}` : "—"}</strong>
-                </div>
-              </div>
-              <div className="price-block">
-                <span>Precio por camisa estampada</span>
-                <strong>{quote ? formatCop(quote.unitPrice) : "—"}</strong>
+                {quoteLines.map(({ item, product, totals }) => (
+                  <div className="summary-item" key={item.key}>
+                    <div>
+                      <strong>{product?.name ?? "—"}</strong>
+                      <span>{totals ? `Estampado ${item.width} × ${item.height} cm` : product ? "Revisa las medidas y la cantidad" : ""}</span>
+                      {totals && <span>{item.quantity} × {formatCop(totals.unitPrice)}</span>}
+                    </div>
+                    <strong>{totals ? formatCop(totals.total) : "—"}</strong>
+                  </div>
+                ))}
               </div>
               <div className="total-block">
-                <div><span>Total a pagar</span><small>{quantityValid ? `${quantity} ${quantity === 1 ? "camisa" : "camisas"}` : ""}</small></div>
+                <div><span>Total a pagar</span><small>{quote ? formatUnits(quote.units) : ""}</small></div>
                 <strong>{quote ? formatCop(quote.total) : "—"}</strong>
               </div>
               <div className="summary-actions no-print">
@@ -626,7 +675,7 @@ export default function Home() {
             </span>
           </footer>
 
-          {quote && selectedShirt && (
+          {quote && (
             <article className="print-document">
               <div className="print-brand">
                 <div className="print-brand-lockup">
@@ -635,11 +684,15 @@ export default function Home() {
                 </div>
                 <div className="print-contact">{business.whatsapp}{business.email && <><br />{business.email}</>}<br />{business.city}</div>
               </div>
-              <div className="print-title"><span>COTIZACIÓN DE CAMISAS ESTAMPADAS</span><small>{quoteDate}</small></div>
+              <div className="print-title"><span>COTIZACIÓN DE PRODUCTOS ESTAMPADOS</span><small>{quoteDate}</small></div>
               <p className="print-customer"><strong>Cliente:</strong> {customerName || "—"} &nbsp;&nbsp; <strong>Teléfono:</strong> {customerPhone || "—"}</p>
               <table className="print-table">
                 <thead><tr><th>Referencia</th><th>Estampado</th><th>Cantidad</th><th>Precio unitario</th><th>Total</th></tr></thead>
-                <tbody><tr><td>{selectedShirt.name}</td><td>{width} × {height} cm</td><td>{quantity}</td><td>{formatCop(quote.unitPrice)}</td><td>{formatCop(quote.total)}</td></tr></tbody>
+                <tbody>
+                  {quote.lines.map(({ item, product, totals }) => (
+                    <tr key={item.key}><td>{product.name}</td><td>{item.width} × {item.height} cm</td><td>{item.quantity}</td><td>{formatCop(totals.unitPrice)}</td><td>{formatCop(totals.total)}</td></tr>
+                  ))}
+                </tbody>
               </table>
               <div className="print-total"><span>Total a pagar</span><strong>{formatCop(quote.total)}</strong></div>
               <p className="print-footnote">Gracias por cotizar con {business.businessName}. Precios en pesos colombianos.</p>
@@ -710,13 +763,13 @@ export default function Home() {
                     <label className="field-wrap"><span>Costo por metro DTF <small>COP</small></span><input type="number" min="0" value={settings.dtfMeterCost} onChange={(event) => updateSettings("dtfMeterCost", nonNegativeNumber(event.target.value))} /></label>
                     <label className="field-wrap"><span>Desperdicio DTF <small>%</small></span><input type="number" min="0" step="0.1" value={settings.dtfWastePercent} onChange={(event) => updateSettings("dtfWastePercent", nonNegativeNumber(event.target.value))} /></label>
                     <label className="field-wrap"><span>Ganancia DTF <small>%</small></span><input type="number" min="0" step="0.1" value={settings.dtfProfitPercent} onChange={(event) => updateSettings("dtfProfitPercent", nonNegativeNumber(event.target.value))} /></label>
-                    <label className="field-wrap"><span>Margen de camisas <small>%</small></span><input type="number" min="0" step="0.1" value={settings.shirtProfitPercent} onChange={(event) => updateSettings("shirtProfitPercent", nonNegativeNumber(event.target.value))} /></label>
+                    <label className="field-wrap"><span>Margen de productos <small>%</small></span><input type="number" min="0" step="0.1" value={settings.shirtProfitPercent} onChange={(event) => updateSettings("shirtProfitPercent", nonNegativeNumber(event.target.value))} /></label>
                   </div>
                   <div className="calculation-note"><CircleHelp size={14} /><span>El costo DTF se calcula sobre un rollo de <strong>58 × 100 cm (5.800 cm²)</strong>.</span></div>
                 </section>
 
                 <section className="admin-card">
-                  <div className="admin-card-title"><span className="admin-card-icon"><Shirt size={17} /></span><div><h2>Catálogo de camisas</h2><p>Activa las referencias que verán tus clientes.</p></div></div>
+                  <div className="admin-card-title"><span className="admin-card-icon"><Shirt size={17} /></span><div><h2>Catálogo de productos</h2><p>Activa las referencias que verán tus clientes.</p></div></div>
                   <div className="catalog-table-wrap">
                     <table className="catalog-table">
                       <thead><tr><th>Referencia</th><th>Costo compra</th><th>Precio venta</th><th>Activa</th><th aria-label="Acciones" /></tr></thead>
@@ -738,7 +791,7 @@ export default function Home() {
                     </table>
                   </div>
                   <form className="add-shirt-form" onSubmit={addShirt}>
-                    <label className="field-wrap"><span>Nueva referencia</span><input value={newShirtName} onChange={(event) => setNewShirtName(event.target.value)} placeholder="Ej. Manga larga" required /></label>
+                    <label className="field-wrap"><span>Nueva referencia</span><input value={newShirtName} onChange={(event) => setNewShirtName(event.target.value)} placeholder="Ej. Hoodie" required /></label>
                     <label className="field-wrap"><span>Costo de compra <small>COP</small></span><input type="number" min="0" value={newShirtCost} onChange={(event) => setNewShirtCost(nonNegativeNumber(event.target.value))} required /></label>
                     <button className="button button-add" type="submit"><Plus size={16} /> Agregar</button>
                   </form>
