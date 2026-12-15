@@ -1,4 +1,5 @@
 export const MAX_DESIGN_WIDTH_CM = 58;
+export const MAX_QUOTE_ITEMS = 20;
 
 export type ShirtReference = {
   id: string;
@@ -49,8 +50,6 @@ export type QuoteInput = {
 };
 
 export type QuoteTotals = {
-  subtotal: number;
-  roundingAdjustment: number;
   unitPrice: number;
   total: number;
 };
@@ -81,12 +80,9 @@ export function isQuantityValid(quantity: number): boolean {
 export function calculateQuote(input: QuoteInput): QuoteTotals {
   const dtfPrice = input.width * input.height * input.dtfPricePerCm2;
   const subtotal = input.shirtPrice + dtfPrice;
-  const displayedSubtotal = Math.round(subtotal);
-  const unitPrice = Math.ceil(displayedSubtotal / 100) * 100;
+  const unitPrice = Math.ceil(Math.round(subtotal) / 100) * 100;
 
   return {
-    subtotal,
-    roundingAdjustment: unitPrice - displayedSubtotal,
     unitPrice,
     total: unitPrice * input.quantity,
   };

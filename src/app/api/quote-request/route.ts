@@ -1,35 +1,54 @@
+import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { toPublicConfiguration } from "@/lib/pricing";
-import { areDimensionsValid, calculateQuote, isQuantityValid } from "@/lib/quote";
+import { areDimensionsValid, calculateQuote, isQuantityValid, MAX_QUOTE_ITEMS } from "@/lib/quote";
 import { QUOTE_REQUEST_LIMIT, registerAttempt } from "@/lib/rate-limit";
 import { readSharedConfiguration } from "@/lib/shared-config";
 import { sendToSheets, toSheetText } from "@/lib/sheets";
 
-type QuoteRequest = {
-  customerName: string;
-  customerPhone: string;
+// Cada producto se registra como una fila y Apps Script puede tardar varios segundos por fila.
+export const maxDuration = 60;
+
+type QuoteRequestItem = {
   shirtId: string;
   width: number;
   height: number;
   quantity: number;
 };
 
+type QuoteRequest = {
+  customerName: string;
+  customerPhone: string;
+  items: QuoteRequestItem[];
+};
+
 function isText(value: unknown, maxLength: number): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
 }
 
-function isQuoteRequest(value: unknown): value is QuoteRequest {
+function isQuoteRequestItem(value: unknown): value is QuoteRequestItem {
   if (typeof value !== "object" || value === null) return false;
-  const { customerName, customerPhone, shirtId, width, height, quantity } = value as Record<string, unknown>;
+  const { shirtId, width, height, quantity } = value as Record<string, unknown>;
   return (
-    isText(customerName, 200) &&
-    isText(customerPhone, 50) &&
     isText(shirtId, 100) &&
     typeof width === "number" &&
     typeof height === "number" &&
     areDimensionsValid(width, height) &&
     typeof quantity === "number" &&
     isQuantityValid(quantity)
+  );
+}
+
+function isQuoteRequest(value: unknown): value is QuoteRequest {
+  if (typeof value !== "object" || value === null) return false;
+  const { customerName, customerPhone, items } = value as Record<string, unknown>;
+  return (
+    isText(customerName, 200) &&
+    isText(customerPhone, 50) &&
+    Array.isArray(items) &&
+    items.length > 0 &&
+    items.length <= MAX_QUOTE_ITEMS &&
+    items.every(isQuoteRequestItem)
   );
 }
 
@@ -58,30 +77,42 @@ export async function POST(request: NextRequest) {
     if (!settings.sheetsWebhook.trim()) return NextResponse.json({ recorded: false });
 
     const configuration = toPublicConfiguration(settings, shirts, initialized);
-    const shirt = configuration.shirts.find((entry) => entry.id === payload.shirtId);
-    if (!initialized || !shirt) {
-      return NextResponse.json({ error: "Esa referencia ya no está disponible." }, { status: 409 });
+    const lines = payload.items.flatMap((item) => {
+      const product = configuration.shirts.find((entry) => entry.id === item.shirtId);
+      if (!product) return [];
+      const totals = calculateQuote({
+        width: item.width,
+        height: item.height,
+        quantity: item.quantity,
+        shirtPrice: product.price,
+        dtfPricePerCm2: configuration.dtfPricePerCm2,
+      });
+      return [{ item, product, totals }];
+    });
+    if (!initialized || lines.length !== payload.items.length) {
+      return NextResponse.json({ error: "Una de las referencias ya no está disponible." }, { status: 409 });
     }
 
-    const { width, height, quantity } = payload;
-    const quote = calculateQuote({
-      width,
-      height,
-      quantity,
-      shirtPrice: shirt.price,
-      dtfPricePerCm2: configuration.dtfPricePerCm2,
-    });
-    await sendToSheets(settings.sheetsWebhook, {
-      fecha: new Date().toISOString(),
-      cliente: toSheetText(payload.customerName.trim()),
-      telefono: toSheetText(payload.customerPhone.trim()),
-      referencia: shirt.name,
-      ancho_cm: width,
-      alto_cm: height,
-      cantidad: quantity,
-      precio_unitario: quote.unitPrice,
-      total: quote.total,
-    });
+    const quoteId = randomUUID().slice(0, 8);
+    const quoteTotal = lines.reduce((sum, line) => sum + line.totals.total, 0);
+    const date = new Date().toISOString();
+    await sendToSheets(
+      settings.sheetsWebhook,
+      lines.map(({ item, product, totals }, index) => ({
+        fecha: date,
+        cliente: toSheetText(payload.customerName.trim()),
+        telefono: toSheetText(payload.customerPhone.trim()),
+        referencia: product.name,
+        ancho_cm: item.width,
+        alto_cm: item.height,
+        cantidad: item.quantity,
+        precio_unitario: totals.unitPrice,
+        total: totals.total,
+        cotizacion: quoteId,
+        producto: `${index + 1} de ${lines.length}`,
+        total_cotizacion: quoteTotal,
+      })),
+    );
     return NextResponse.json({ recorded: true });
   } catch (error) {
     console.error("POST /api/quote-request failed:", error);
