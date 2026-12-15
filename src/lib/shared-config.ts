@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient } from "@supabase/supabase-js";
-import { DEFAULT_SETTINGS, DEFAULT_SHIRTS, type QuoteSettings, type ShirtReference } from "@/lib/quote";
+import { DEFAULT_SETTINGS, DEFAULT_SHIRTS } from "@/lib/pricing";
+import type { QuoteSettings, ShirtReference } from "@/lib/quote";
 
 const TABLE_NAME = "cotizador_config";
 
@@ -10,7 +11,7 @@ export type SharedConfiguration = {
   initialized: boolean;
 };
 
-function getSupabaseClient() {
+export function getSupabaseClient() {
   const url = process.env.SUPABASE_URL;
   const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 

@@ -23,10 +23,13 @@ import brodysMark from "@/assets/favicon.png";
 import brodysPattern from "@/assets/patron.png";
 import brodysWordmark from "@/assets/logo2.png";
 import {
+  areDimensionsValid,
   calculateQuote,
-  DEFAULT_SETTINGS,
-  DEFAULT_SHIRTS,
+  DEFAULT_BUSINESS,
   formatCop,
+  isQuantityValid,
+  MAX_DESIGN_WIDTH_CM,
+  type PublicConfiguration,
   type QuoteSettings,
   type ShirtReference,
 } from "@/lib/quote";
@@ -35,12 +38,12 @@ type View = "quote" | "admin";
 type Notice = { tone: "success" | "error"; message: string } | null;
 const STORAGE_KEY = "norte-estudio-dtf-v1";
 
-type LegacyConfiguration = {
+type AdminConfiguration = {
   settings: QuoteSettings;
   shirts: ShirtReference[];
 };
 
-function readLegacyConfiguration(): LegacyConfiguration | null {
+function readLegacyConfiguration(defaults: AdminConfiguration): AdminConfiguration | null {
   const saved = window.localStorage.getItem(STORAGE_KEY);
   if (!saved) return null;
 
@@ -53,31 +56,31 @@ function readLegacyConfiguration(): LegacyConfiguration | null {
   const oldSettings = parsed.settings ?? {};
   return {
     settings: {
-      ...DEFAULT_SETTINGS,
+      ...defaults.settings,
       ...oldSettings,
       businessName:
         oldSettings.businessName === "Norte Estudio"
-          ? DEFAULT_SETTINGS.businessName
-          : oldSettings.businessName ?? DEFAULT_SETTINGS.businessName,
+          ? defaults.settings.businessName
+          : oldSettings.businessName ?? defaults.settings.businessName,
       slogan:
         oldSettings.slogan === "Prendas que hablan por ti."
-          ? DEFAULT_SETTINGS.slogan
-          : oldSettings.slogan ?? DEFAULT_SETTINGS.slogan,
+          ? defaults.settings.slogan
+          : oldSettings.slogan ?? defaults.settings.slogan,
       email:
         oldSettings.email === "hola@norteestudio.co"
-          ? DEFAULT_SETTINGS.email
-          : oldSettings.email ?? DEFAULT_SETTINGS.email,
+          ? defaults.settings.email
+          : oldSettings.email ?? defaults.settings.email,
       whatsapp:
         oldSettings.whatsapp === "573000000000"
-          ? DEFAULT_SETTINGS.whatsapp
-          : oldSettings.whatsapp ?? DEFAULT_SETTINGS.whatsapp,
+          ? defaults.settings.whatsapp
+          : oldSettings.whatsapp ?? defaults.settings.whatsapp,
       city:
         oldSettings.city === "Bogotá, Colombia"
-          ? DEFAULT_SETTINGS.city
-          : oldSettings.city ?? DEFAULT_SETTINGS.city,
-      mapsUrl: oldSettings.mapsUrl ?? DEFAULT_SETTINGS.mapsUrl,
+          ? defaults.settings.city
+          : oldSettings.city ?? defaults.settings.city,
+      mapsUrl: oldSettings.mapsUrl ?? defaults.settings.mapsUrl,
     },
-    shirts: Array.isArray(parsed.shirts) ? parsed.shirts : DEFAULT_SHIRTS,
+    shirts: Array.isArray(parsed.shirts) ? parsed.shirts : defaults.shirts,
   };
 }
 
@@ -88,16 +91,21 @@ function nonNegativeNumber(value: string): number {
 
 export default function Home() {
   const [view, setView] = useState<View>("quote");
-  const [settings, setSettings] = useState<QuoteSettings>(DEFAULT_SETTINGS);
-  const [shirts, setShirts] = useState<ShirtReference[]>(DEFAULT_SHIRTS);
+  const [publicConfiguration, setPublicConfiguration] = useState<PublicConfiguration | null>(null);
   const [ready, setReady] = useState(false);
-  const [configLoaded, setConfigLoaded] = useState(false);
-  const [configInitialized, setConfigInitialized] = useState(false);
   const [configLoadError, setConfigLoadError] = useState("");
-  const [legacyConfiguration, setLegacyConfiguration] = useState<LegacyConfiguration | null>(null);
+  const [configLoadAttempt, setConfigLoadAttempt] = useState(0);
+
+  // Borrador del administrador: incluye costos y solo se carga con la sesión iniciada.
+  const [settings, setSettings] = useState<QuoteSettings | null>(null);
+  const [shirts, setShirts] = useState<ShirtReference[]>([]);
+  const [defaults, setDefaults] = useState<AdminConfiguration | null>(null);
+  const [configInitialized, setConfigInitialized] = useState(false);
+  const [adminLoadError, setAdminLoadError] = useState("");
+  const [adminLoadAttempt, setAdminLoadAttempt] = useState(0);
+  const [legacyConfiguration, setLegacyConfiguration] = useState<AdminConfiguration | null>(null);
   const [configDirty, setConfigDirty] = useState(false);
   const [savingConfiguration, setSavingConfiguration] = useState(false);
-  const [configLoadAttempt, setConfigLoadAttempt] = useState(0);
   const [authenticated, setAuthenticated] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [password, setPassword] = useState("");
@@ -106,7 +114,7 @@ export default function Home() {
 
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
-  const [shirtId, setShirtId] = useState(DEFAULT_SHIRTS[0].id);
+  const [shirtId, setShirtId] = useState("");
   const [width, setWidth] = useState(30);
   const [height, setHeight] = useState(40);
   const [quantity, setQuantity] = useState(1);
@@ -119,40 +127,14 @@ export default function Home() {
     setQuoteDate(new Date().toLocaleDateString("es-CO"));
     let active = true;
     setReady(false);
-    setConfigLoaded(false);
     setConfigLoadError("");
 
     async function loadConfiguration() {
       try {
         const response = await fetch("/api/config", { cache: "no-store" });
-        const payload = (await response.json()) as {
-          settings?: QuoteSettings;
-          shirts?: ShirtReference[];
-          initialized?: boolean;
-          error?: string;
-        };
-        if (!response.ok) throw new Error(payload.error ?? "No fue posible cargar la configuración compartida.");
-        if (!payload.settings || !Array.isArray(payload.shirts) || typeof payload.initialized !== "boolean") {
-          throw new Error("El servidor devolvió una configuración incompleta.");
-        }
-        if (!active) return;
-
-        setSettings(payload.settings);
-        setShirts(payload.shirts);
-        setConfigInitialized(payload.initialized);
-        setConfigLoaded(true);
-        if (!payload.initialized) {
-          try {
-            setLegacyConfiguration(readLegacyConfiguration());
-          } catch {
-            setNotice({
-              tone: "error",
-              message: "No se pudo leer la configuración anterior guardada en este navegador.",
-            });
-          }
-        } else {
-          setLegacyConfiguration(null);
-        }
+        const payload = (await response.json()) as PublicConfiguration & { error?: string };
+        if (!response.ok) throw new Error(payload.error ?? "No fue posible cargar los precios.");
+        if (active) setPublicConfiguration(payload);
       } catch (error) {
         const message = error instanceof Error ? error.message : "No fue posible cargar la configuración.";
         if (active) {
@@ -198,12 +180,63 @@ export default function Home() {
     };
   }, [view]);
 
-  const activeShirts = useMemo(() => shirts.filter((shirt) => shirt.active), [shirts]);
+  const adminLoaded = settings !== null;
+  useEffect(() => {
+    if (view !== "admin" || !authenticated || adminLoaded) return;
+    let active = true;
+    setAdminLoadError("");
+
+    async function loadAdminConfiguration() {
+      try {
+        const response = await fetch("/api/admin/config", { cache: "no-store" });
+        const payload = (await response.json()) as AdminConfiguration & {
+          initialized: boolean;
+          defaults: AdminConfiguration;
+          error?: string;
+        };
+        if (!active) return;
+        if (response.status === 401) setAuthenticated(false);
+        if (!response.ok) throw new Error(payload.error ?? "No fue posible cargar la configuración.");
+
+        setSettings(payload.settings);
+        setShirts(payload.shirts);
+        setDefaults(payload.defaults);
+        setConfigInitialized(payload.initialized);
+        setConfigDirty(false);
+        if (!payload.initialized) {
+          try {
+            setLegacyConfiguration(readLegacyConfiguration(payload.defaults));
+          } catch {
+            setNotice({
+              tone: "error",
+              message: "No se pudo leer la configuración anterior guardada en este navegador.",
+            });
+          }
+        }
+      } catch (error) {
+        if (active) setAdminLoadError(error instanceof Error ? error.message : "No fue posible cargar la configuración.");
+      }
+    }
+
+    void loadAdminConfiguration();
+    return () => {
+      active = false;
+    };
+  }, [view, authenticated, adminLoaded, adminLoadAttempt]);
+
+  const business = publicConfiguration?.business ?? DEFAULT_BUSINESS;
+  const activeShirts = useMemo(() => publicConfiguration?.shirts ?? [], [publicConfiguration]);
   const selectedShirt = activeShirts.find((shirt) => shirt.id === shirtId) ?? activeShirts[0];
-  const dimensionsValid = width > 0 && width <= 58 && height > 0;
-  const quantityValid = Number.isInteger(quantity) && quantity >= 1;
-  const quote = configLoaded && configInitialized && selectedShirt && dimensionsValid && quantityValid
-    ? calculateQuote({ width, height, quantity, shirt: selectedShirt }, settings)
+  const dimensionsValid = areDimensionsValid(width, height);
+  const quantityValid = isQuantityValid(quantity);
+  const quote = publicConfiguration?.initialized && selectedShirt && dimensionsValid && quantityValid
+    ? calculateQuote({
+        width,
+        height,
+        quantity,
+        shirtPrice: selectedShirt.price,
+        dtfPricePerCm2: publicConfiguration.dtfPricePerCm2,
+      })
     : null;
 
   useEffect(() => {
@@ -212,7 +245,7 @@ export default function Home() {
 
   function updateSettings<K extends keyof QuoteSettings>(key: K, value: QuoteSettings[K]) {
     markConfigurationDirty();
-    setSettings((current) => ({ ...current, [key]: value }));
+    setSettings((current) => current && { ...current, [key]: value });
   }
 
   function updateShirt(id: string, updates: Partial<ShirtReference>) {
@@ -233,10 +266,10 @@ export default function Home() {
   }
 
   async function saveSharedConfiguration(
-    nextSettings: QuoteSettings = settings,
+    nextSettings: QuoteSettings | null = settings,
     nextShirts: ShirtReference[] = shirts,
   ): Promise<boolean> {
-    if (!configLoaded) {
+    if (!nextSettings) {
       showNotice({ tone: "error", message: "No se puede guardar hasta cargar la configuración compartida." });
       return false;
     }
@@ -249,9 +282,15 @@ export default function Home() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ settings: nextSettings, shirts: nextShirts }),
       });
-      const payload = (await response.json()) as { error?: string };
-      if (!response.ok) throw new Error(payload.error ?? "No fue posible guardar los cambios.");
+      const payload = (await response.json()) as { configuration?: PublicConfiguration; error?: string };
+      // El borrador se conserva: al volver a iniciar sesión se puede guardar sin reescribirlo.
+      if (response.status === 401) setAuthenticated(false);
+      if (!response.ok || !payload.configuration) {
+        throw new Error(payload.error ?? "No fue posible guardar los cambios.");
+      }
 
+      setPublicConfiguration(payload.configuration);
+      setConfigLoadError("");
       setConfigInitialized(true);
       setLegacyConfiguration(null);
       if (configRevision.current === savedRevision) setConfigDirty(false);
@@ -300,6 +339,9 @@ export default function Home() {
       const response = await fetch("/api/admin/session", { method: "DELETE" });
       if (!response.ok) throw new Error("No fue posible cerrar la sesión.");
       setAuthenticated(false);
+      setSettings(null);
+      setShirts([]);
+      setConfigDirty(false);
       setPassword("");
       setView("quote");
     } catch {
@@ -311,14 +353,14 @@ export default function Home() {
   async function sendQuote() {
     if (!quote || !selectedShirt || !customerName.trim() || !customerPhone.trim()) return;
 
-    const whatsappNumber = settings.whatsapp.replace(/\D/g, "");
+    const whatsappNumber = business.whatsapp.replace(/\D/g, "");
     if (!whatsappNumber) {
       showNotice({ tone: "error", message: "Configura un número de WhatsApp válido en administración." });
       return;
     }
 
     const message = [
-      `Hola, ${settings.businessName}. Quiero solicitar esta cotización:`,
+      `Hola, ${business.businessName}. Quiero solicitar esta cotización:`,
       "",
       `Cliente: ${customerName.trim()}`,
       `Teléfono: ${customerPhone.trim()}`,
@@ -340,31 +382,28 @@ export default function Home() {
       "noopener,noreferrer",
     );
 
-    if (settings.sheetsWebhook.trim()) {
-      try {
-        await fetch(settings.sheetsWebhook.trim(), {
-          method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({
-            fecha: new Date().toISOString(),
-            cliente: customerName.trim(),
-            telefono: customerPhone.trim(),
-            referencia: selectedShirt.name,
-            ancho_cm: width,
-            alto_cm: height,
-            cantidad: quantity,
-            precio_unitario: quote.unitPrice,
-            total: quote.total,
-          }),
-        });
-      } catch {
-        showNotice({
-          tone: "error",
-          message: "WhatsApp se abrió, pero no fue posible enviar la cotización a Google Sheets.",
-        });
-        return;
-      }
+    try {
+      const response = await fetch("/api/quote-request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // En el celular, abrir WhatsApp puede suspender esta página: keepalive completa el envío.
+        keepalive: true,
+        body: JSON.stringify({
+          customerName: customerName.trim(),
+          customerPhone: customerPhone.trim(),
+          shirtId: selectedShirt.id,
+          width,
+          height,
+          quantity,
+        }),
+      });
+      if (!response.ok) throw new Error("No fue posible registrar la solicitud.");
+    } catch {
+      showNotice({
+        tone: "error",
+        message: "WhatsApp se abrió, pero no pudimos registrar tu solicitud. Asegúrate de enviar el mensaje.",
+      });
+      return;
     }
     showNotice({ tone: "success", message: "Tu solicitud está lista en WhatsApp." });
   }
@@ -381,11 +420,12 @@ export default function Home() {
   }
 
   function resetConfiguration() {
-    if (!window.confirm("¿Restaurar parámetros y catálogo a sus valores iniciales?")) return;
+    if (!defaults) return;
+    if (!window.confirm("¿Cargar los precios, catálogo y datos iniciales en el formulario? No se publican hasta que guardes los cambios.")) return;
     markConfigurationDirty();
-    setSettings(DEFAULT_SETTINGS);
-    setShirts(DEFAULT_SHIRTS);
-    void saveSharedConfiguration(DEFAULT_SETTINGS, DEFAULT_SHIRTS);
+    setSettings(defaults.settings);
+    setShirts(defaults.shirts);
+    showNotice({ tone: "success", message: "Valores iniciales cargados. Revísalos y guarda para publicarlos." });
   }
 
   return (
@@ -395,7 +435,7 @@ export default function Home() {
           <a className="brand-lockup" href="#" onClick={() => setView("quote")} aria-label="Ir al cotizador BRODYS">
             <Image className="brand-icon" src={brodysMark} alt="" width={40} height={40} priority />
             <span className="brand-copy">
-              <span className="brand-name">{settings.businessName}</span>
+              <span className="brand-name">{business.businessName}</span>
               <span className="brand-caption">PERSONALIZADOS · COTIZADOR DTF</span>
             </span>
           </a>
@@ -413,9 +453,9 @@ export default function Home() {
               <LockKeyhole size={15} /> Administración
             </button>
           </nav>
-          <a className="header-contact" href={`https://wa.me/${settings.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">
+          <a className="header-contact" href={`https://wa.me/${business.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">
             <span className="contact-dot" />
-            <span>WhatsApp · {settings.whatsapp}</span>
+            <span>WhatsApp · {business.whatsapp}</span>
             <ArrowUpRight size={15} />
           </a>
         </div>
@@ -424,13 +464,13 @@ export default function Home() {
       {view === "quote" ? (
         <section className="page-shell">
           {configLoadError && (
-            <div className="configuration-alert" role="alert">
+            <div className="configuration-alert no-print" role="alert">
               <span>No se pudieron cargar los precios compartidos. Las cotizaciones están pausadas hasta recuperar la conexión.</span>
               <button className="button button-quiet" onClick={() => setConfigLoadAttempt((attempt) => attempt + 1)}>Reintentar</button>
             </div>
           )}
-          {configLoaded && !configInitialized && (
-            <div className="configuration-alert" role="status">
+          {publicConfiguration && !publicConfiguration.initialized && (
+            <div className="configuration-alert no-print" role="status">
               <span>El cotizador está terminando de configurar sus precios. Vuelve a intentarlo más tarde.</span>
             </div>
           )}
@@ -439,7 +479,7 @@ export default function Home() {
             <div className="hero-copy">
               <div className="eyebrow"><Sparkles size={14} /> PERSONALIZA. COTIZA. ESTRENA.</div>
               <h1>Tu idea, <span>con sello BRODYS.</span></h1>
-              <p>{settings.slogan} Camisas estampadas en DTF, hechas a tu manera.</p>
+              <p>{business.slogan} Camisas estampadas en DTF, hechas a tu manera.</p>
             </div>
             <div className="hero-art">
               <Image
@@ -487,7 +527,7 @@ export default function Home() {
                     <ChevronDown size={16} />
                   </span>
                 </label>
-                {!activeShirts.length && <p className="inline-error">No hay referencias disponibles. Escríbenos por WhatsApp.</p>}
+                {publicConfiguration && !activeShirts.length && <p className="inline-error">No hay referencias disponibles. Escríbenos por WhatsApp.</p>}
               </div>
 
               <div className="form-section">
@@ -498,7 +538,7 @@ export default function Home() {
                 <div className="measure-grid">
                   <label className="field-wrap">
                     <span>Ancho <small>cm</small></span>
-                    <input type="number" min="0.1" max="58" step="0.1" value={width} onChange={(event) => setWidth(Number(event.target.value))} aria-invalid={width > 58} />
+                    <input type="number" min="0.1" max={MAX_DESIGN_WIDTH_CM} step="0.1" value={width} onChange={(event) => setWidth(Number(event.target.value))} aria-invalid={width > MAX_DESIGN_WIDTH_CM} />
                   </label>
                   <span className="measure-times">×</span>
                   <label className="field-wrap">
@@ -506,7 +546,7 @@ export default function Home() {
                     <input type="number" min="0.1" step="0.1" value={height} onChange={(event) => setHeight(Number(event.target.value))} aria-invalid={height <= 0} />
                   </label>
                 </div>
-                {width > 58 && <p className="inline-error">El ancho del diseño no puede superar los 58 cm.</p>}
+                {width > MAX_DESIGN_WIDTH_CM && <p className="inline-error">El ancho del diseño no puede superar los 58 cm.</p>}
                 {width <= 0 && <p className="inline-error">Ingresa un ancho mayor a 0 cm.</p>}
                 {height <= 0 && <p className="inline-error">Ingresa un alto mayor a 0 cm.</p>}
               </div>
@@ -524,7 +564,7 @@ export default function Home() {
               </div>
             </section>
 
-            <aside className="summary-card" aria-label="Resumen de la cotización">
+            <aside className="summary-card no-print" aria-label="Resumen de la cotización">
               <div className="summary-top">
                 <div className="summary-mark"><Sparkles size={17} /></div>
                 <p className="section-kicker">TU COTIZACIÓN</p>
@@ -572,17 +612,17 @@ export default function Home() {
           <section className="trust-strip no-print">
             <div><span className="trust-icon"><Check size={15} /></span><span><strong>Impresión DTF premium</strong><small>Color y detalle que perduran</small></span></div>
             <div><span className="trust-icon"><Check size={15} /></span><span><strong>Hecho a tu medida</strong><small>Diseños personalizados</small></span></div>
-            <div><span className="trust-icon"><Check size={15} /></span><span><strong>Atención cercana</strong><small>{settings.city}</small></span></div>
+            <div><span className="trust-icon"><Check size={15} /></span><span><strong>Atención cercana</strong><small>{business.city}</small></span></div>
           </section>
           <footer className="site-footer no-print">
-            <span>© {new Date().getFullYear()} {settings.businessName}</span>
+            <span>© {new Date().getFullYear()} {business.businessName}</span>
             <span>
-              <a href={`https://wa.me/${settings.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">{settings.whatsapp}</a>
-              {settings.email && <> <i /> <a href={`mailto:${settings.email}`}>{settings.email}</a></>}
+              <a href={`https://wa.me/${business.whatsapp.replace(/\D/g, "")}`} target="_blank" rel="noreferrer">{business.whatsapp}</a>
+              {business.email && <> <i /> <a href={`mailto:${business.email}`}>{business.email}</a></>}
               <i />
-              {settings.mapsUrl ? (
-                <a href={settings.mapsUrl} target="_blank" rel="noreferrer">{settings.city} <ArrowUpRight size={12} /></a>
-              ) : settings.city}
+              {business.mapsUrl ? (
+                <a href={business.mapsUrl} target="_blank" rel="noreferrer">{business.city} <ArrowUpRight size={12} /></a>
+              ) : business.city}
             </span>
           </footer>
 
@@ -591,9 +631,9 @@ export default function Home() {
               <div className="print-brand">
                 <div className="print-brand-lockup">
                   <Image src={brodysWordmark} alt="BRODYS Personalizados" width={72} height={72} />
-                  <div><strong>{settings.businessName}</strong><span>{settings.slogan}</span></div>
+                  <div><strong>{business.businessName}</strong><span>{business.slogan}</span></div>
                 </div>
-                <div className="print-contact">{settings.whatsapp}{settings.email && <><br />{settings.email}</>}<br />{settings.city}</div>
+                <div className="print-contact">{business.whatsapp}{business.email && <><br />{business.email}</>}<br />{business.city}</div>
               </div>
               <div className="print-title"><span>COTIZACIÓN DE CAMISAS ESTAMPADAS</span><small>{quoteDate}</small></div>
               <p className="print-customer"><strong>Cliente:</strong> {customerName || "—"} &nbsp;&nbsp; <strong>Teléfono:</strong> {customerPhone || "—"}</p>
@@ -602,28 +642,13 @@ export default function Home() {
                 <tbody><tr><td>{selectedShirt.name}</td><td>{width} × {height} cm</td><td>{quantity}</td><td>{formatCop(quote.unitPrice)}</td><td>{formatCop(quote.total)}</td></tr></tbody>
               </table>
               <div className="print-total"><span>Total a pagar</span><strong>{formatCop(quote.total)}</strong></div>
-              <p className="print-footnote">Gracias por cotizar con {settings.businessName}. Precios en pesos colombianos.</p>
+              <p className="print-footnote">Gracias por cotizar con {business.businessName}. Precios en pesos colombianos.</p>
             </article>
           )}
         </section>
       ) : (
         <section className="admin-shell no-print">
-          {!ready ? (
-            <div className="login-card">
-              <div className="login-icon"><LockKeyhole size={21} /></div>
-              <p className="section-kicker">CONFIGURACIÓN COMPARTIDA</p>
-              <h1>Cargando datos</h1>
-              <p className="login-description">Estamos conectando con la configuración del cotizador.</p>
-            </div>
-          ) : !configLoaded ? (
-            <div className="login-card">
-              <div className="login-icon"><LockKeyhole size={21} /></div>
-              <p className="section-kicker">CONFIGURACIÓN COMPARTIDA</p>
-              <h1>No se pudo conectar</h1>
-              <p className="login-description">{configLoadError}</p>
-              <button className="button button-primary" onClick={() => setConfigLoadAttempt((attempt) => attempt + 1)}>Reintentar conexión</button>
-            </div>
-          ) : !authReady ? (
+          {!authReady ? (
             <div className="login-card">
               <div className="login-icon"><LockKeyhole size={21} /></div>
               <p className="section-kicker">ÁREA PRIVADA</p>
@@ -644,6 +669,16 @@ export default function Home() {
                 {authError && <p className="inline-error" role="alert">{authError}</p>}
                 <button className="button button-primary" type="submit" disabled={!password}>Ingresar al panel <ArrowUpRight size={16} /></button>
               </form>
+            </div>
+          ) : !settings ? (
+            <div className="login-card">
+              <div className="login-icon"><LockKeyhole size={21} /></div>
+              <p className="section-kicker">CONFIGURACIÓN COMPARTIDA</p>
+              <h1>{adminLoadError ? "No se pudo conectar" : "Cargando datos"}</h1>
+              <p className="login-description">{adminLoadError || "Estamos conectando con la configuración del cotizador."}</p>
+              {adminLoadError && (
+                <button className="button button-primary" onClick={() => setAdminLoadAttempt((attempt) => attempt + 1)}>Reintentar conexión</button>
+              )}
             </div>
           ) : (
             <>
@@ -724,7 +759,7 @@ export default function Home() {
                 <section className="admin-card">
                   <div className="admin-card-title"><span className="admin-card-icon"><FileDown size={17} /></span><div><h2>Google Sheets <span className="optional-tag">OPCIONAL</span></h2><p>Registra cada solicitud enviada desde el cotizador.</p></div></div>
                   <label className="field-wrap"><span>URL del Webhook de Apps Script</span><input type="url" value={settings.sheetsWebhook} onChange={(event) => updateSettings("sheetsWebhook", event.target.value)} placeholder="https://script.google.com/macros/s/..." /></label>
-                  <p className="webhook-hint">La integración se ejecuta en el navegador cuando el cliente solicita su cotización por WhatsApp.</p>
+                  <p className="webhook-hint">El servidor registra la solicitud cuando el cliente la envía por WhatsApp. La URL no es visible para los visitantes.</p>
                 </section>
               </div>
               <div className="admin-bottom">
