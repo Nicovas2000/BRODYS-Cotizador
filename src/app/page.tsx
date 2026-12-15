@@ -268,6 +268,21 @@ export default function Home() {
       }
     : null;
 
+  function getMissingRequirement(): string | null {
+    if (!publicConfiguration) {
+      return configLoadError ? "No se pudieron cargar los precios. Pulsa Reintentar arriba." : "Cargando precios…";
+    }
+    if (!publicConfiguration.initialized) return "Los precios aún no se han publicado.";
+    if (!activeShirts.length) return "No hay productos disponibles por ahora.";
+    const invalidIndex = quoteLines.findIndex((line) => !line.totals);
+    if (invalidIndex >= 0) return `Revisa las medidas y la cantidad del producto ${invalidIndex + 1}.`;
+    if (!customerName.trim() && !customerPhone.trim()) return "Escribe tu nombre y tu teléfono para solicitar la cotización.";
+    if (!customerName.trim()) return "Escribe tu nombre para solicitar la cotización.";
+    if (!customerPhone.trim()) return "Escribe tu teléfono para solicitar la cotización.";
+    return null;
+  }
+  const missingRequirement = getMissingRequirement();
+
   function updateItem(key: number, updates: Partial<Omit<QuoteItem, "key">>) {
     setItems((current) => current.map((item) => (item.key === key ? { ...item, ...updates } : item)));
   }
@@ -586,12 +601,12 @@ export default function Home() {
                     <div className="measure-grid">
                       <label className="field-wrap">
                         <span>Ancho <small>cm</small></span>
-                        <input type="number" min="0.1" max={MAX_DESIGN_WIDTH_CM} step="0.1" value={item.width} onChange={(event) => updateItem(item.key, { width: Number(event.target.value) })} aria-invalid={item.width <= 0 || item.width > MAX_DESIGN_WIDTH_CM} />
+                        <input type="number" min="1" max={MAX_DESIGN_WIDTH_CM} step="any" value={item.width} onChange={(event) => updateItem(item.key, { width: Number(event.target.value) })} aria-invalid={item.width <= 0 || item.width > MAX_DESIGN_WIDTH_CM} />
                       </label>
                       <span className="measure-times">×</span>
                       <label className="field-wrap">
                         <span>Alto <small>cm</small></span>
-                        <input type="number" min="0.1" step="0.1" value={item.height} onChange={(event) => updateItem(item.key, { height: Number(event.target.value) })} aria-invalid={item.height <= 0} />
+                        <input type="number" min="1" step="any" value={item.height} onChange={(event) => updateItem(item.key, { height: Number(event.target.value) })} aria-invalid={item.height <= 0} />
                       </label>
                     </div>
                     {item.width > MAX_DESIGN_WIDTH_CM && <p className="inline-error">El ancho del diseño no puede superar los {MAX_DESIGN_WIDTH_CM} cm.</p>}
@@ -643,10 +658,12 @@ export default function Home() {
                 <strong>{quote ? formatCop(quote.total) : "—"}</strong>
               </div>
               <div className="summary-actions no-print">
+                {missingRequirement && <p className="missing-requirement" id="missing-requirement" role="status">{missingRequirement}</p>}
                 <button
                   className="button button-whatsapp"
                   onClick={sendQuote}
-                  disabled={!quote || !customerName.trim() || !customerPhone.trim()}
+                  disabled={missingRequirement !== null}
+                  aria-describedby={missingRequirement ? "missing-requirement" : undefined}
                 >
                   <MessageCircle size={17} /> Solicitar por WhatsApp
                 </button>
