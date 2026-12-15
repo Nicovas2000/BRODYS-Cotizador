@@ -1,3 +1,5 @@
+export const MAX_DESIGN_WIDTH_CM = 58;
+
 export type ShirtReference = {
   id: string;
   name: string;
@@ -5,75 +7,84 @@ export type ShirtReference = {
   active: boolean;
 };
 
-export type QuoteSettings = {
-  dtfMeterCost: number;
-  dtfWastePercent: number;
-  dtfProfitPercent: number;
-  shirtProfitPercent: number;
+/** Datos del negocio que puede ver cualquier visitante. */
+export type BusinessInfo = {
   businessName: string;
   slogan: string;
   whatsapp: string;
   email: string;
   city: string;
   mapsUrl: string;
+};
+
+/** Configuración completa: incluye costos y márgenes, solo para el administrador. */
+export type QuoteSettings = BusinessInfo & {
+  dtfMeterCost: number;
+  dtfWastePercent: number;
+  dtfProfitPercent: number;
+  shirtProfitPercent: number;
   sheetsWebhook: string;
+};
+
+export type PublicShirt = {
+  id: string;
+  name: string;
+  price: number;
+};
+
+/** Lo único que recibe el navegador del cliente: precios de venta, nunca costos. */
+export type PublicConfiguration = {
+  business: BusinessInfo;
+  shirts: PublicShirt[];
+  dtfPricePerCm2: number;
+  initialized: boolean;
 };
 
 export type QuoteInput = {
   width: number;
   height: number;
   quantity: number;
-  shirt: ShirtReference;
+  shirtPrice: number;
+  dtfPricePerCm2: number;
 };
 
 export type QuoteTotals = {
-  dtfCost: number;
-  dtfPrice: number;
-  shirtPrice: number;
   subtotal: number;
   roundingAdjustment: number;
   unitPrice: number;
   total: number;
 };
 
-export const DEFAULT_SETTINGS: QuoteSettings = {
-  dtfMeterCost: 25000,
-  dtfWastePercent: 10,
-  dtfProfitPercent: 50,
-  shirtProfitPercent: 50,
+export const DEFAULT_BUSINESS: BusinessInfo = {
   businessName: "BRODYS Personalizados",
   slogan: "Diseños únicos, hechos para ti.",
   whatsapp: "573123311990",
   email: "",
   city: "Madrid, Cundinamarca",
   mapsUrl: "https://maps.app.goo.gl/6Hvw7QWoRukXZzuz9",
-  sheetsWebhook: "",
 };
 
-export const DEFAULT_SHIRTS: ShirtReference[] = [
-  { id: "polo", name: "Polo", cost: 20000, active: true },
-  { id: "oversize", name: "Oversize", cost: 20000, active: true },
-  { id: "regular", name: "Regular", cost: 30000, active: true },
-  { id: "crop-top", name: "Crop Top", cost: 40000, active: true },
-];
+export function areDimensionsValid(width: number, height: number): boolean {
+  return (
+    Number.isFinite(width) &&
+    Number.isFinite(height) &&
+    width > 0 &&
+    width <= MAX_DESIGN_WIDTH_CM &&
+    height > 0
+  );
+}
 
-export function calculateQuote(input: QuoteInput, settings: QuoteSettings): QuoteTotals {
-  const costPerSquareCentimeter = settings.dtfMeterCost / 5800;
-  const designArea = input.width * input.height;
-  const dtfCost =
-    designArea *
-    costPerSquareCentimeter *
-    (1 + settings.dtfWastePercent / 100);
-  const dtfPrice = dtfCost * (1 + settings.dtfProfitPercent / 100);
-  const shirtPrice = input.shirt.cost * (1 + settings.shirtProfitPercent / 100);
-  const subtotal = shirtPrice + dtfPrice;
+export function isQuantityValid(quantity: number): boolean {
+  return Number.isSafeInteger(quantity) && quantity >= 1;
+}
+
+export function calculateQuote(input: QuoteInput): QuoteTotals {
+  const dtfPrice = input.width * input.height * input.dtfPricePerCm2;
+  const subtotal = input.shirtPrice + dtfPrice;
   const displayedSubtotal = Math.round(subtotal);
   const unitPrice = Math.ceil(displayedSubtotal / 100) * 100;
 
   return {
-    dtfCost,
-    dtfPrice,
-    shirtPrice,
     subtotal,
     roundingAdjustment: unitPrice - displayedSubtotal,
     unitPrice,
